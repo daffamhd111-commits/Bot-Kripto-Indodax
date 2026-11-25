@@ -31,6 +31,8 @@ class IndodaxMarket:
             exchange = ccxt.indodax({"enableRateLimit": True})
         self.ex = exchange
         self.hours = cfg["timeframe_hours"]
+        self._candle_cache = {}
+        self._candle_ttl = float(cfg.get("trading_market", {}).get("candle_cache_seconds", 180))
 
     def last_price(self, pair: str) -> float:
         t = self.ex.fetch_ticker(pair)
@@ -64,10 +66,17 @@ class IndodaxMarket:
                 "levels": levels}
 
     def candles(self, pair: str, bars_1h: int = 1500) -> pd.DataFrame:
+        if self._candle_ttl > 0:
+            hit = self._candle_cache.get((pair, bars_1h))
+            if hit and time.monotonic() - hit[0] < self._candle_ttl:
+                return hit[1]
         rows = self.ex.fetch_ohlcv(pair, "1h", limit=bars_1h)
         if not rows:
             raise RuntimeError(f"candle {pair} kosong")
-        return closed_only(resample(to_df(rows), self.hours), self.hours)
+        df = closed_only(resample(to_df(rows), self.hours), self.hours)
+        if self._candle_ttl > 0:
+            self._candle_cache[(pair, bars_1h)] = (time.monotonic(), df)
+        return df
 
 
 def download(exchange, pair: str, since_ms: int, limit: int = 1000) -> pd.DataFrame:

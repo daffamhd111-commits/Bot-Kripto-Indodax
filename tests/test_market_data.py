@@ -74,3 +74,29 @@ def test_coingecko_coin_lookup_returns_explicit_idr_quote(monkeypatch):
     assert result["matches"][0]["id"] == "new-coin"
     assert result["matches"][0]["price_idr"] == 1234
     assert result["matches"][0]["change_24h_pct_idr"] == 3.2
+
+
+def test_indodax_market_candles_caches_within_ttl():
+    class CandleExchange:
+        def __init__(self):
+            self.calls = 0
+
+        def fetch_ohlcv(self, pair, timeframe, limit=1500):
+            self.calls += 1
+            # 2 candle 1h yang sudah tutup di masa lalu
+            return [
+                [1_700_000_000_000, 100, 110, 90, 105, 10],
+                [1_700_003_600_000, 105, 115, 100, 110, 12],
+            ]
+
+    c = cfg()
+    c["timeframe_hours"] = 1
+    c["trading_market"] = {"candle_cache_seconds": 180}
+    ex = CandleExchange()
+    market = IndodaxMarket(c, ex)
+
+    first = market.candles("BTC/IDR")
+    second = market.candles("BTC/IDR")
+
+    assert ex.calls == 1
+    assert len(first) == len(second) == 2

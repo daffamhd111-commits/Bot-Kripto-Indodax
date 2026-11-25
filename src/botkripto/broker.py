@@ -64,6 +64,7 @@ class PaperBroker(BaseBroker):
 
 class IndodaxBroker(BaseBroker):
     live = True
+    supports_urgent_sell = True
     ORDER_WAIT_SEC = 30
 
     def __init__(self, cfg, exchange=None):
@@ -117,15 +118,17 @@ class IndodaxBroker(BaseBroker):
             return None
         return self._buy_fill(pair, float(o.get("average") or price), filled)
 
-    def sell(self, pair, qty, ref_price):
-        bid = self.ex.fetch_ticker(pair).get("bid") or ref_price
-        price = float(self.ex.price_to_precision(pair, bid * 0.998))
+    def sell(self, pair, qty, ref_price, urgent: bool = False):
         amount = float(self.ex.amount_to_precision(pair, qty))
-        o = self._wait(self._create_order(pair, "sell", amount, price), pair, "sell")
-        filled = float(o.get("filled") or 0)
-        if filled <= 0:
-            return None
-        return self._sell_fill(pair, float(o.get("average") or price), filled)
+        factors = (0.998, 0.990) if urgent else (0.998,)
+        for factor in factors:
+            bid = self.ex.fetch_ticker(pair).get("bid") or ref_price
+            price = float(self.ex.price_to_precision(pair, bid * factor))
+            o = self._wait(self._create_order(pair, "sell", amount, price), pair, "sell")
+            filled = float(o.get("filled") or 0)
+            if filled > 0:
+                return self._sell_fill(pair, float(o.get("average") or price), filled)
+        return None
 
     def base_balance(self, pair):
         base = pair.split("/")[0]

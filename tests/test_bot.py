@@ -260,3 +260,51 @@ def test_live_requires_keys(monkeypatch):
     monkeypatch.delenv("INDODAX_API_SECRET", raising=False)
     with pytest.raises(RuntimeError):
         IndodaxBroker(cfg())
+
+
+def test_urgent_sell_retries_with_lower_price(monkeypatch):
+    monkeypatch.setattr(IndodaxBroker, "ORDER_WAIT_SEC", 0)
+    class RetrySellEx(FakeEx):
+        def fetch_order(self, oid, p):
+            filled = len(self.orders) >= 2
+            return {
+                "status": "closed" if filled else "canceled",
+                "filled": self.orders[-1][1] if filled else 0,
+                "average": self.orders[-1][2],
+            }
+
+    ex = RetrySellEx()
+    fill = IndodaxBroker(cfg(), ex).sell("BTC/IDR", 0.1, 1_000_000, urgent=True)
+    assert fill is not None and len(ex.orders) == 2
+    assert float(ex.orders[1][2]) < float(ex.orders[0][2])
+
+
+def test_telegram_mode_switch_chat_paper_live():
+    bot, store, notifier, _ = mk()
+    class LiveBroker:
+        live = True
+        def quote_balance(self): return 500_000
+    bot.allow_telegram_live = True
+    bot.live_broker_factory = LiveBroker
+    bot.paper_broker_factory = lambda: PaperBroker(bot.cfg)
+
+    bot._command("/mode chat")
+    assert bot.cfg["mode"] == "chat"
+    bot.step()
+    assert store.get("last_candle:BTC/IDR") is None  # mode chat tidak memindai pasar
+
+    bot._command("/start")
+    assert "mode CHAT" in notifier.msgs[-1]
+
+    bot._command("/mode paper")
+    assert bot.cfg["mode"] == "paper"
+    bot._command("/start")
+    assert store.get("entries_disabled") is False
+
+    bot._command("/mode live")
+    bot._command("/confirm-live YES")
+    assert bot.broker.live and bot.cfg["mode"] == "live"
+    assert store.get("entries_disabled") is True
+
+    bot._command("/mode paper")
+    assert not bot.broker.live and bot.cfg["mode"] == "paper"

@@ -14,20 +14,23 @@ def utc_day(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
 
 
-TRADING_COMMANDS = ("/help", "/status", "/start", "/stop", "/flat", "/live", "/confirm-live", "/cancel-live")
+TRADING_COMMANDS = ("/help", "/status", "/mode", "/start", "/stop", "/flat", "/live", "/confirm-live", "/cancel-live")
 
 
 class Bot:
     def __init__(self, cfg, store, market, broker, risk, analyst, notifier, ctx_fn, clock=time.time,
                  live_broker_factory=None, allow_telegram_live=False,
-                 chat_market=None, chat_ctx_fn=None, chat_async=False, panel_async=False):
+                 chat_market=None, chat_ctx_fn=None, chat_async=False, panel_async=False,
+                 paper_broker_factory=None):
         self.cfg, self.store, self.market, self.broker = cfg, store, market, broker
         self.risk, self.analyst, self.notify, self.ctx_fn, self.clock = risk, analyst, notifier, ctx_fn, clock
         self.live_broker_factory = live_broker_factory
+        self.paper_broker_factory = paper_broker_factory
         self.allow_telegram_live = allow_telegram_live
         self.live_confirmation_deadline = None
         self.trading_scan_offset = 0
         self.trading_scan_universe = []
+        self._pair_returns = {}
         # Chat memakai instance pasar sendiri (ccxt tidak thread-safe) dan, bila async, thread sendiri
         # agar panggilan LLM berdetik-detik tidak menunda stop loss.
         self.chat = TelegramChat(cfg, chat_market or market, analyst, notifier, chat_ctx_fn or ctx_fn)
@@ -45,7 +48,8 @@ class Bot:
     def _status_text(self, prices):
         unreal = self.risk.unrealized(prices)
         pos = ", ".join(f"{p.pair} qty={p.qty:.8f} stop={p.stop_price:,.0f}" for p in self.store.positions()) or "tanpa posisi"
-        return (f"mode={self.cfg['mode']} halt={self.store.halted()} realized={self.store.realized_total():,.0f} "
+        entri = "OFF" if self.store.get("entries_disabled") else "ON"
+        return (f"mode={self.cfg['mode']} entri={entri} halt={self.store.halted()} realized={self.store.realized_total():,.0f} "
                 f"unrealized={unreal:,.0f} batas={self.risk.hard_limit_idr():,.0f} | {pos}")
 
     def halt(self, reason: str, flatten: bool = True, prices=None):
@@ -132,7 +136,12 @@ class Bot:
         if not pos:
             return
         try:
-            fill = self.broker.sell(pair, pos.qty, price)
+            if getattr(self.broker, "supports_urgent_sell", False) and reason in (
+                "stop loss", "halt", "batas harian", "perintah /flat"
+            ):
+                fill = self.broker.sell(pair, pos.qty, price, urgent=True)
+            else:
+                fill = self.broker.sell(pair, pos.qty, price)
         except OrderStatusUnknown as exc:
             self.halt(f"{exc}; periksa order terbuka dan saldo Indodax, rekonsiliasi manual sebelum reset",
                       flatten=False)
@@ -181,6 +190,8 @@ class Bot:
         self.process_messages()
         if self.store.halted():
             return
+        if self.cfg.get("mode") == "chat" and not self.store.positions():
+            return
         self._collect_panel()
         self._refresh_audit()
         r = self.cfg["risk"]
@@ -220,6 +231,8 @@ class Bot:
 
         # 4) candle baru -> evaluasi sinyal. Entry dikumpulkan dahulu agar
         # panel dapat membandingkan kandidat pada candle yang sama.
+        if self.cfg.get("mode") == "chat":
+            return
         entry_candidates = []
         for pair in scan_pairs:
             try:
@@ -229,6 +242,7 @@ class Bot:
                 continue
             if df.empty:
                 continue
+            self._pair_returns[pair] = df["close"].pct_change().dropna().tail(100).tolist()
             last_ts = df.index[-1].isoformat()
             if self.store.get(f"last_candle:{pair}") == last_ts:
                 continue
@@ -416,6 +430,23 @@ class Bot:
         if not dec.approved:
             self.notify.send(f"TOLAK {pair}: {dec.reason}")
             return
+        open_positions = self.store.positions()
+        if open_positions:
+            open_risks = {p.pair: max(0.0, p.qty * (p.entry_price - p.stop_price)) for p in open_positions}
+            new_ret = self._pair_returns.get(pair, [])
+            corrs = {
+                (p.pair, pair): guard.pair_correlation(self._pair_returns.get(p.pair, []), new_ret)
+                for p in open_positions
+            }
+            heat = guard.check_portfolio_heat(
+                pair, dec.idr_amount * sig.stop_pct, open_risks, corrs,
+                float(self.cfg["risk"]["risk_per_trade_idr"]), self.cfg["risk"],
+            )
+            if not heat.ok:
+                reason = "; ".join(heat.reasons)
+                self.store.log(pair, "risk", {"approved": False, "amount": 0.0, "reason": reason})
+                self.notify.send(f"TOLAK {pair}: {reason}")
+                return
         try:
             fill = self.broker.buy(pair, dec.idr_amount, last_price)
         except OrderStatusUnknown as exc:
@@ -431,11 +462,11 @@ class Bot:
         self.notify.send(f"BELI {pair} Rp{fill.net_idr:,.0f} @ {fill.price:,.0f} stop {stop:,.0f} | AI: {verdict.reason}")
 
     def _request_live(self):
-        if not self.allow_telegram_live or not self.cfg.get("telegram", {}).get("allow_live_switch", False):
-            self.notify.send("Aktivasi live via Telegram tidak diizinkan. Perlu opt-in config dan flag --allow-telegram-live.")
+        if not self.allow_telegram_live:
+            self.notify.send("Aktivasi live via Telegram tidak diizinkan.")
             return
-        if self.broker.live or self.cfg["mode"] != "paper":
-            self.notify.send("Bot bukan dalam mode paper; aktivasi remote ditolak.")
+        if self.broker.live or self.cfg["mode"] not in ("paper", "chat"):
+            self.notify.send("Bot sudah dalam mode live atau mode tidak mendukung peralihan.")
             return
         if self.store.halted() or self.store.positions():
             self.notify.send("Aktivasi live ditolak: bereskan HALT dan semua posisi terlebih dahulu.")
@@ -454,11 +485,10 @@ class Bot:
             self.live_confirmation_deadline = None
             self.notify.send("Permintaan live tidak ada atau sudah kedaluwarsa. Kirim /live untuk memulai lagi.")
             return
-        if (not self.allow_telegram_live or not self.cfg.get("telegram", {}).get("allow_live_switch", False)
-                or self.broker.live or self.cfg["mode"] != "paper" or self.store.halted()
-                or self.store.positions()):
+        if (not self.allow_telegram_live or self.broker.live or self.cfg["mode"] not in ("paper", "chat")
+                or self.store.halted() or self.store.positions()):
             self.live_confirmation_deadline = None
-            self.notify.send("Aktivasi live gagal: gate konfigurasi, mode, HALT, atau posisi tidak lagi terpenuhi.")
+            self.notify.send("Aktivasi live gagal: gate mode, HALT, atau posisi tidak lagi terpenuhi.")
             return
         try:
             live_broker = self.live_broker_factory()
@@ -466,7 +496,7 @@ class Bot:
                 raise RuntimeError("saldo IDR bebas di bawah minimum order")
         except Exception as exc:
             self.live_confirmation_deadline = None
-            self.notify.send(f"Aktivasi live ditolak ({type(exc).__name__}); periksa kredensial dan saldo, bot tetap paper.")
+            self.notify.send(f"Aktivasi live ditolak ({type(exc).__name__}); periksa kredensial dan saldo, bot tetap {self.cfg['mode']}.")
             return
         self.live_confirmation_deadline = None
         self.broker = live_broker
@@ -474,18 +504,49 @@ class Bot:
         self.store.set("entries_disabled", True)
         self.notify.send("Mode live aktif, tetapi entry masih OFF. Pastikan saldo, pair, dan risiko benar; kirim /start untuk mengizinkan entry.")
 
+    def _switch_mode(self, target: str):
+        target = target.strip().lower()
+        if target == "chat":
+            self.live_confirmation_deadline = None
+            self.cfg["mode"] = "chat"
+            if self.store.positions():
+                self.notify.send("Mode diubah ke CHAT (hanya chat). Masih ada posisi terbuka: stop loss tetap dipantau. Kirim /flat jika ingin menutup semua posisi.")
+            else:
+                self.notify.send("Mode diubah ke CHAT (hanya chat). Bot tidak memindai pasar atau membuat order; chat Telegram tetap aktif.")
+        elif target == "paper":
+            self.live_confirmation_deadline = None
+            if self.broker.live:
+                if self.store.positions():
+                    self.notify.send("Tidak bisa pindah ke mode paper saat masih ada posisi live terbuka. Tutup posisi dulu (/flat) atau tunggu tertutup.")
+                    return
+                if self.paper_broker_factory is None:
+                    self.notify.send("PaperBroker tidak tersedia pada proses ini.")
+                    return
+                self.broker = self.paper_broker_factory()
+            self.cfg["mode"] = "paper"
+            self.notify.send("Mode diubah ke PAPER. Gunakan /start untuk mengizinkan entri atau /stop untuk jeda entri.")
+        elif target == "live":
+            self._request_live()
+        else:
+            self.notify.send(f"Mode saat ini: {self.cfg['mode']}. Gunakan: /mode chat | /mode paper | /mode live")
+
     def _command(self, message):
         parts = message.strip().split()
         cmd = parts[0].lower() if parts else ""
         prices = {p.pair: self._safe_price(p.pair) or p.entry_price for p in self.store.positions()}
         if cmd == "/help":
-            self.notify.send("Perintah: /status, /start, /stop, /flat, /live, /confirm-live YES, /cancel-live. Teks biasa hanya untuk chat analisis dan tidak pernah membuat order.")
+            self.notify.send("Perintah: /status, /mode chat|paper|live, /start, /stop, /flat, /live, /confirm-live YES, /cancel-live. Teks biasa hanya untuk chat analisis dan tidak pernah membuat order.")
         elif cmd == "/status":
             self.notify.send(self._status_text(prices))
+        elif cmd == "/mode":
+            self._switch_mode(parts[1] if len(parts) > 1 else "")
         elif cmd == "/stop":
             self.store.set("entries_disabled", True)
-            self.notify.send("Entri baru dinonaktifkan (/stop). Posisi lama tetap dikelola.")
+            self.notify.send("Entri baru dinonaktifkan (/stop). Posisi lama dan chat tetap berjalan.")
         elif cmd == "/start":
+            if self.cfg.get("mode") == "chat":
+                self.notify.send("Bot sedang dalam mode CHAT (hanya chat). Pilih /mode paper atau /mode live terlebih dahulu.")
+                return
             if self.store.halted():
                 self.notify.send("Bot masih HALT; tinjau penyebabnya lalu reset lokal dengan `python -m botkripto reset-halt --confirm`.")
                 return

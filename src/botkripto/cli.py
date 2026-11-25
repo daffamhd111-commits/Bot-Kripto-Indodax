@@ -19,7 +19,8 @@ def build_bot(cfg, live: bool, allow_telegram_live=False):
     return Bot(cfg, store, IndodaxMarket(cfg), broker, RiskManager(cfg, store), Analyst(cfg), Notifier(),
                lambda: gather(cfg), live_broker_factory=lambda: IndodaxBroker(cfg),
                allow_telegram_live=allow_telegram_live,
-               chat_market=IndodaxMarket(cfg), chat_ctx_fn=lambda: gather(cfg, ttl=ttl), chat_async=True, panel_async=True)
+               chat_market=IndodaxMarket(cfg), chat_ctx_fn=lambda: gather(cfg, ttl=ttl),
+               chat_async=True, panel_async=True, paper_broker_factory=lambda: PaperBroker(cfg))
 
 
 def build_chat(cfg):
@@ -95,10 +96,11 @@ def _check_ai(cfg, a) -> int:
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="botkripto")
     ap.add_argument("--config", default="config/bot.yaml")
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="jalankan bot sesuai mode di konfigurasi")
-    r.add_argument("--i-understand", action="store_true", help="wajib untuk mode live")
-    r.add_argument("--allow-telegram-live", action="store_true", help="izinkan aktivasi live dua langkah via Telegram")
+    sub = ap.add_subparsers(dest="cmd")
+    r = sub.add_parser("run", help="jalankan bot (default: paper + chat + kontrol mode via Telegram)")
+    r.add_argument("--i-understand", action="store_true", help="wajib untuk mode live saat startup")
+    r.add_argument("--allow-telegram-live", action="store_true", help="(default aktif pada run) izinkan kontrol mode via Telegram")
+    r.add_argument("--no-telegram-live", action="store_true", help="nonaktifkan peralihan mode live via Telegram")
     b = sub.add_parser("backtest", help="backtest dari CSV hasil download")
     b.add_argument("--csv", required=True)
     b.add_argument("--pair", default="BTC/IDR")
@@ -149,11 +151,11 @@ def main(argv=None):
         print("Halt direset.")
     elif a.cmd == "chat":
         build_chat(cfg).run_forever()
-    elif a.cmd == "run":
+    elif a.cmd in ("run", None):
         live = cfg["mode"] == "live"
-        if live and not a.i_understand:
+        if live and not getattr(a, "i_understand", False):
             sys.exit("Mode live: tambahkan --i-understand (rugi bisa terjadi; batas Rp50.000 adalah target desain, bukan jaminan).")
-        allow_telegram_live = a.allow_telegram_live and cfg.get("telegram", {}).get("allow_live_switch", False)
+        allow_telegram_live = not getattr(a, "no_telegram_live", False)
         build_bot(cfg, live, allow_telegram_live=allow_telegram_live).run_forever()
 
 
