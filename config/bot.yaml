@@ -1,0 +1,163 @@
+mode: paper                 # paper | live  (live juga butuh flag --i-understand di CLI)
+pairs: ["BTC/IDR", "ETH/IDR"]
+timeframe_hours: 4          # candle 1 jam diambil lalu digabung jadi 4 jam
+capital_idr: 1000000        # modal yang dialokasikan ke bot (ubah sesuai kenyataan)
+loop_seconds: 60
+trading_market:
+  scan_all_idr_pairs: true
+  candle_pairs_per_cycle: 25    # round-robin seluruh pair IDR, bukan request candle untuk semua pair tiap menit
+chat_market:
+  max_deep_analysis_pairs: 25
+  coingecko_top_markets: 100
+  candle_cache_seconds: 300      # candle 4 jam jarang berubah; hindari belasan panggilan ccxt per pertanyaan
+  context_cache_seconds: 300     # cache berita/Fear&Greed khusus chat (jalur trading selalu segar)
+
+telegram:
+  allow_live_switch: false     # perlu opt-in config, flag CLI, dan konfirmasi Telegram
+
+# --- Profil agresivitas (Arsitektur v2, bagian 3). Naik profil HANYA lewat keputusan manual setelah paper trading.
+profil_aktif: konservatif        # paper boleh agresif; live pertama konservatif
+profil:
+  konservatif:    {risiko_per_trade_idr: 10000, maks_posisi: 1, maks_tambahan: 0}
+  agresif:        {risiko_per_trade_idr: 15000, maks_posisi: 2, maks_tambahan: 1}
+  sangat_agresif: {risiko_per_trade_idr: 20000, maks_posisi: 3, maks_tambahan: 2}
+pause_after_losses: 2            # pelambat: rugi beruntun -> jeda entri baru
+pause_hours: 8
+events: []                       # isi MANUAL & verifikasi sendiri: - {nama: "FOMC", waktu_utc: "2026-12-10T19:00:00Z"}
+
+risk:
+  max_total_loss_idr: 50000      # BATAS RUGI TOTAL (realisasi + belum realisasi, termasuk biaya)
+  hard_stop_buffer: 0.8          # bot mati permanen di 80% batas (Rp40.000) agar ada ruang untuk slippage
+  risk_per_trade_idr: 10000      # rugi maksimal rencana per trade bila stop kena (sudah termasuk biaya)
+  max_daily_loss_idr: 20000
+  max_open_positions: 1        # naikkan hanya setelah paper-test; panel tetap dapat memberi 1--2 rekomendasi
+  max_exposure_pct: 0.5          # maks 50% modal sedang terpakai
+  min_order_idr: 50000           # PLACEHOLDER: cek minimum order resmi Indodax
+  max_price_deviation_pct: 2.0
+  max_data_age_hours: 8
+  max_consecutive_errors: 3
+  min_edge_multiple: 3.0         # target gerak (2 x ATR) harus >= 3 x biaya putaran
+  # --- pagar keras v2 (guard.py). Bertanda placeholder = tentukan dari backtest/paper trading, jangan dianggap benar.
+  min_rr_entry: 1.8              # dipakai untuk usulan yang membawa target_1 (tahap 4)
+  min_rr_add: 3.0
+  kelly_fraction: 0.25
+  min_sample_trades: 30          # placeholder
+  min_sample_risk_idr: 3000      # placeholder: ukuran minimum bila sampel statistik setup kurang
+  corr_threshold: 0.8            # placeholder
+  entry_band_below_pct: 2.0      # harga limit / harga setelah debat: maks 2% di bawah acuan
+  entry_band_above_pct: 0.3      # ... dan maks 0,3% di atas acuan (tidak mengejar harga)
+  order_ttl_max_min: 60
+  depth_multiple: 10             # placeholder
+  time_stop_bars: 12             # placeholder
+  event_blackout_hours: 6        # placeholder
+
+fees:                            # PLACEHOLDER konservatif: ganti dengan angka resmi Indodax
+  fee_per_side_pct: 0.30
+  cfx_per_side_pct: 0.02
+  tax_sell_pct: 0.21
+  slippage_pct: 0.10
+
+strategy:
+  fast: 20
+  slow: 50
+  regime: 200
+  breakout: 20
+  atr_n: 14
+  atr_mult: 2.0
+  rsi_max: 80
+  min_stop_pct: 1.0
+  max_stop_pct: 6.0
+
+ai:
+  enabled: true
+  required: true                 # panel gagal/tidak tersedia = tidak ada entri baru
+  chat_max_tokens: 4000          # token reasoning IKUT dihitung; jangan kecil (dulu 2000 -> jawaban kosong)
+  decision_max_tokens: 6000      # sidang parlemen: <critical_scratchpad> + JSON; terpotong = tidak valid
+  quick_max_tokens: 2500         # chat umum non-kripto (satu AI)
+  timeout_seconds: 90
+  retries: 2
+  stage_timeout_seconds: 150     # batas total tiap tahap diskusi paralel
+  chat_peer_review: true         # false = lewati kritik-silang (lebih cepat/murah): mandiri -> sintesis
+  debate_rounds: 1               # 0 = penilaian mandiri saja; maksimal 1 putaran kritik-silang
+  max_candidates: 2              # maksimal kandidat yang boleh direkomendasikan panel per candle
+  providers:
+    claude:
+      enabled: true
+      model_env: CLAUDE_MODEL
+      effort: medium             # Sonnet 5.5 berpikir adaptif; default 'high' = lambat & boros. low|medium|high|xhigh|max
+    gemini:
+      enabled: true
+      model_env: GEMINI_MODEL
+      thinking_level: LOW        # Gemini 4 Hydrogen default HIGH; token berpikir memakan jatah output. LOW|MEDIUM|HIGH
+    kimi:
+      enabled: true              # ikut chat dan panel keputusan trading
+      chat_enabled: true         # Kimi dapat ikut diskusi chat tanpa mengubah gerbang trading
+      model_env: KIMI_MODEL
+      api_key_env: MOONSHOT_API_KEY
+      base_url_env: KIMI_BASE_URL
+      reasoning_effort: low      # K3.1 Pro thinking selalu aktif, default 'max'. low|high|max
+      timeout_seconds: 120
+    deepseek:
+      enabled: true              # ikut chat dan panel keputusan trading
+      chat_enabled: true
+      timeout_seconds: 25
+      retries: 2
+      auditor_routes: [openrouter, groq, gemini]
+      routes:
+        - name: OpenRouter-DeepSeek
+          url_env: DEEPSEEK_PRIMARY_URL
+          default_url: https://openrouter.ai/api/v1
+          key_envs: [DEEPSEEK_PRIMARY_KEY, OPENROUTER_API_KEY]
+          model_envs: [DEEPSEEK_PRIMARY_MODEL, DEEPSEEK_MODEL]
+          default_model: deepseek/deepseek-r1:free
+          effort: low
+          model_hints: [deepseek]      # bila model 404: pengganti dipilih dari katalog (OpenRouter dibatasi ':free')
+        - name: Groq-Fallback
+          url_env: DEEPSEEK_FALLBACK1_URL
+          default_url: https://api.groq.com/openai/v1
+          key_envs: [DEEPSEEK_FALLBACK1_KEY, GROQ_API_KEY]
+          model_envs: [DEEPSEEK_FALLBACK1_MODEL]   # boleh beberapa kandidat dipisah koma
+          default_model: "openai/gpt-oss-120b,qwen/qwen3.6-27b,openai/gpt-oss-20b"
+          model_hints: [gpt-oss-120b, qwen3.6, gpt-oss-20b]
+        - name: Gemini-Auditor-Fallback
+          url_env: DEEPSEEK_FALLBACK2_URL
+          default_url: https://generativelanguage.googleapis.com/v1beta/openai/
+          key_envs: [DEEPSEEK_FALLBACK2_KEY, GEMINI_API_KEY]
+          model_envs: [DEEPSEEK_FALLBACK2_MODEL]
+          default_model: gemini-2.5-flash
+
+parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengambilalihan mandat otomatis
+  enabled: true                  # false = kembali ke panel lama (konsensus semua provider)
+  min_quorum: 3                  # kursi NYATA minimum agar entri BUY boleh; satu fraksi mati = HOLD (v2)
+  min_quorum_live: 3             # mode live: butuh 3 fraksi nyata
+  require_vendor_diversity: true # live: bila semua anggota lewat vendor yang sama = tidak ada entri
+  allow_virtual_seats_for_trading: false   # Majelis Ganda (1 provider) hanya untuk chat, bukan memutus entri trading
+  monoculture_policy: reduce     # semua kursi satu vendor: reduce (batasi ukuran) | hold. Mode live selalu hold
+  monoculture_size_cap: 0.5
+  cooldown_hard_seconds: 900     # 401/402/404/saldo habis: standby lalu otomatis ikut bersidang lagi (auto-rejoin)
+  cooldown_rate_seconds: 120     # 429 biasa
+  cooldown_soft_seconds: 60      # timeout / jaringan / 5xx
+  round_timeout_seconds: 150
+  chat_sessions_per_hour: 40     # pembatas biaya sidang dari chat
+  audit_horizon_hours: 48        # veto dinilai setelah horizon ini (apakah veto benar?)
+  general_chat_order: [gemini, deepseek, claude, kimi]   # chat non-kripto: AI aktif pertama (pintar + hemat)
+  provider_concurrency: {kimi: 1}                        # tier Kimi rendah: 1 permintaan sekaligus
+  factions:                      # chain = urutan provider; fraksi nonaktif hanya bila SELURUH rantainya gagal
+    - {id: makro, chain: [claude, gemini]}
+    - {id: kuantitatif, chain: [kimi, gemini]}
+    - {id: oposisi, chain: [deepseek]}
+
+sentiment:
+  enabled: false                 # tahap 7: ditunda sampai bot bayangan menunjukkan nilainya
+
+news:
+  max_age_hours: 24
+  max_headlines: 15
+  feeds:                         # EDIT/VERIFIKASI: alamat RSS bisa berubah
+    - https://www.coindesk.com/arc/outboundfeeds/rss/
+    - https://cointelegraph.com/rss
+  keywords: [bitcoin, ethereum, btc, eth, crypto, kripto, ojk, bappebti, indodax, sec, etf, fed]
+  hard_flag_words: [hack, hacked, exploit, delist, suspend, suspended, insolvency, bankrupt, ban, banned, halt]
+
+paths:
+  db: data/bot.db

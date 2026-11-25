@@ -1,0 +1,11 @@
+.env
+.venv/
+venv/
+*.egg-info/
+data/*.db
+data/*.csv
+data/KILL
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
