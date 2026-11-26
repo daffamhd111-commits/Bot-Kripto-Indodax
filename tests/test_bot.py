@@ -59,8 +59,8 @@ def mk(allow=True, flags=None, mult=1.0):
     df = uptrend_df()
     store = Store()
     n = Notif()
-    price = float(df["close"].iloc[-1])
-    t = (df.index[-1] + pd.Timedelta(hours=4)).timestamp() + 60
+    price = float(pd.Series(df["close"]).iloc[-1])
+    t = (pd.Timestamp(df.index[-1]) + pd.Timedelta(hours=4)).timestamp() + 60
     bot = Bot(c, store, Market(df, price), PaperBroker(c), RiskManager(c, store), FakeAI(allow, mult), n,
               lambda: {"hard_flags": flags or [], "headlines": []}, clock=lambda: t)
     return bot, store, n, price
@@ -184,7 +184,7 @@ def test_auto_scan_rotates_through_all_idr_pairs_outside_configured_pairs(monkey
     monkeypatch.setattr("botkripto.runner.signals.evaluate", lambda df, cfg, in_position=False:
                        Signal("hold", float(df["close"].iloc[-1]), reason="test"))
     bot = Bot(c, store, market, PaperBroker(c), RiskManager(c, store), FakeAI(), notifier,
-              lambda: {}, clock=lambda: (frame.index[-1] + pd.Timedelta(hours=4)).timestamp() + 60)
+              lambda: {}, clock=lambda: (pd.Timestamp(frame.index[-1]) + pd.Timedelta(hours=4)).timestamp() + 60)
 
     bot.step()
     bot.step()
@@ -257,7 +257,7 @@ def test_unfilled_order_cancelled_and_none(monkeypatch):
 
 def test_unknown_live_order_status_raises(monkeypatch):
     class UncertainEx(FakeEx):
-        def fetch_order(self, oid, pair): raise TimeoutError("network")
+        def fetch_order(self, oid, p): raise TimeoutError("network")
     with pytest.raises(OrderStatusUnknown, match="status order buy BTC/IDR tidak pasti"):
         IndodaxBroker(cfg(), UncertainEx()).buy("BTC/IDR", 100_000, 1_000_000)
 

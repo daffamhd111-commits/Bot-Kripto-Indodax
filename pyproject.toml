@@ -17,3 +17,6 @@ testpaths = ["tests"]
 
 [tool.pyrefly]
 search-path = ["src", "tests"]
+
+[tool.pyrefly.errors]
+untyped-import = false
