@@ -1,0 +1,47 @@
+# Spesifikasi Indodax Trade API 2.0 (TAPI v2) untuk `botkripto`
+
+Dokumen ini mengunci fakta teknis dari repositori resmi [`btcid/indodax-official-api-docs`](https://github.com/btcid/indodax-official-api-docs) (Fase 0). Tidak ada endpoint atau parameter `?` yang tersisa.
+
+## 1. Tabel Fakta Terverifikasi
+
+| # | Fakta | Status & Sumber | Kutipan Singkat (< 15 kata) |
+| --- | --- | --- | --- |
+| 1 | Izin kunci API V2: Reading (`view`), Spot Trading (`trade`), IDR & Crypto Withdrawal | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"Reading (View Only) ... Spot Trading (Create & Cancel Orders)"* |
+| 2 | Kunci V1 dan V2 tidak dapat dipertukarkan | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"TAPIv2 can only be accessed with a dedicated TAPIv2 API key"* |
+| 3 | Base URL TAPI v2 (Private & Public) adalah `https://api.indodax.com` | Resmi — `INDODAX-TradeAPI-2-Private.md`, `INDODAX-TradeAPI-2-Public.md` | *"The base endpoint is https://api.indodax.com/"* |
+| 4 | Header wajib & auth V2: `X-APIKEY`, `Sign` (HMAC-SHA256 hex), `Accept: application/json`, `Content-Type: application/x-www-form-urlencoded` (POST) | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"must be HMAC-SHA256 encrypted using secret key"* |
+| 5 | Payload tanda tangan: `queryString + requestBody` | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"constructed as the query string concatenated with the request body"* |
+| 6 | Timing: wajib `timestamp` (ms) + opsional `recvWindow` (default 5000 ms) | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"timestamp >= serverTime + 1000 \|\| serverTime - timestamp > recvWindow"* |
+| 7 | Simbol tanpa garis bawah (mis. `btcidr` / `BTCIDR`), sisi `BUY`/`SELL`, tipe `LIMIT`/`MARKET` | Resmi — `INDODAX-TradeAPI-2-Private.md`, `tapi-v2/enums.md` | *"Trading pair symbol ... e.g., BTCIDR, ETHIDR"* / *"btcidr"* |
+| 8 | Status order V2: `NEW`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`, `REJECTED` | Resmi — `tapi-v2/enums.md` | *"NEW \| CANCELLED \| REJECTED \| PARTIALLY_FILLED \| FILLED"* |
+| 9 | `newClientOrderId`: maks 36 karakter, alfanumerik + `_` dan `-` | Resmi — `INDODAX-TradeAPI-2-Private.md` | *"Alphanumeric + _ - only (max. 36 characters)"* |
+| 10 | `timeInForce` (`GTC`, `MOC`) & `selfTradePreventionMode` (`EXPIRE_TAKER`, `EXPIRE_MAKER`, `EXPIRE_BOTH`) | Resmi — `INDODAX-TradeAPI-2-Private.md`, `tapi-v2/enums.md` | *"GTC, MOC"* / *"EXPIRE_TAKER, EXPIRE_MAKER, EXPIRE_BOTH"* |
+| 11 | Endpoint waktu server V2 tidak tersedia di Public V2 | Resmi — `INDODAX-TradeAPI-2-Public.md` | Hanya 5 endpoint market data publik; pakai header `Date` HTTP & galat `-1021` |
+| 12 | Deadman Switch: `POST https://indodax.com/tapi/countdownCancelAll` (HMAC-SHA512, header `Key`, `pair` pakai `btc_idr`) | Resmi — `Deadman-switch.md` | *"POST /countdownCancelAll ... HMAC SHA512 ... rate limit 10 requests per 10 seconds"* |
+| 13 | Lingkungan demo TAPI v2 | Tidak terdokumentasi di `INDODAX-TradeAPI-2-Private.md` | Tidak ada URL demo TAPI v2 di berkas resmi yang dibaca |
+
+## 2. Pemetaan Endpoint V2 (Terverifikasi)
+
+| Fungsi Adaptor | Method & Path | Parameter Kunci | Field Respons Penting |
+| --- | --- | --- | --- |
+| `get_balances()` | `GET /api/v2/account` | `omitZeroBalances`, `timestamp`, `recvWindow` | `canTrade`, `canWithdraw`, `canWithdrawFiat`, `balances[{asset, free, locked}]` |
+| `create_order(...)` | `POST /api/v2/order` | `symbol`, `side`, `type`, `price`, `quantity`, `newClientOrderId`, `timeInForce`, `selfTradePreventionMode`, `timestamp`, `recvWindow` | `symbol`, `orderId`, `clientOrderId`, `side`, `type`, `price`, `origQty`, `executedQty`, `fullOrderId` |
+| `cancel_order(...)` | `DELETE /api/v2/order` | `symbol`, `orderId` atau `origClientOrderId`, `timestamp`, `recvWindow` | `symbol`, `orderId`, `origClientOrderId`, `origQty`, `executedQty`, `fullOrderId` |
+| `get_order(...)` | `GET /api/v2/order` | `symbol`, `orderId` atau `origClientOrderId`, `timestamp`, `recvWindow` | `symbol`, `orderId`, `clientOrderId`, `side`, `price`, `origQty`, `executedQty`, `status`, `type`, `time`, `fullOrderId` |
+| `open_orders(pair)` | `GET /api/v2/openOrders` | `symbol` (opsional), `timestamp`, `recvWindow` | List order (`orderId`, `clientOrderId`, `status`, `origQty`, `executedQty`, dll.) |
+| `order_histories(...)` | `GET /api/v2/order/histories` | `symbol`, `startTime`, `endTime`, `limit`, `sort`, `timestamp`, `recvWindow` | `data[{orderId, clientOrderId, symbol, side, type, status, price, oriQty, executedQty, submitTime, finishTime}]` |
+| `my_trades(...)` | `GET /api/v2/myTrades` | `symbol`, `orderId` (`fullOrderId`), `clientOrderId`, `startTime`, `endTime`, `limit`, `sort`, `timestamp`, `recvWindow` | `data[{tradeId, orderId, clientOrderId, symbol, price, qty, quoteQty, commission, commissionAsset, isBuyer, isMaker, time}]` |
+
+## 3. Pemetaan Kode Galat Resmi V2
+
+| HTTP | Kode | Deskripsi Resmi | Kelas Galat Adaptor |
+| --- | --- | --- | --- |
+| 401 | `-1002` | Invalid credentials | `AuthError` |
+| 400 | `-1022`, `-2014` | Invalid signature / API key not found | `AuthError` |
+| 403 | `-2015` | Access denied / no permission / invalid TAPI version key | `PermissionDeniedError` |
+| 400 | `-1021` | Invalid timestamp outside recvWindow | `ClockSkewError` |
+| 429 | `-1003` | Too many requests | `RateLimitError` |
+| 404 / 400 | `-2013`, `1112` | Order not found or not yet available | `OrderNotFoundError` / status tidak ditemukan |
+| 400 | `-2010` | Order rejected / insufficient balance / duplicate clientOrderId | `InsufficientBalanceError` atau `OrderRejectedError` |
+| 400 | `-1102`, `1109`, `-1111`, `-1121`, `-1130`, `-1016` | Parameter/precision/symbol/market invalid | `OrderRejectedError` |
+| 500 | `-1001` | Internal error | `NetworkError` / `IndodaxError` |

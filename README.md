@@ -54,6 +54,19 @@ Catatan otomatis saat mode `live`:
 - Batas minimum order per pair otomatis dibaca dari Indodax (`load_markets()`), sehingga order di bawah batas resmi bursa akan ditolak sebelum dikirim.
 - Tarif `fee` dan `pajak_jual` tidak disediakan otomatis oleh API Indodax (`ccxt`), jadi gunakan nilai konservatif bawaan atau sesuaikan lewat `/fee` di Telegram.
 
+### Pengaturan Kunci API Indodax (Mode Live)
+
+Buat kunci di `https://indodax.com/trade_api` (tidak tersedia di aplikasi HP):
+- **Reading / View Only:** Aktifkan (baca saldo & order)
+- **Spot Trading:** Aktifkan (buat & batalkan order)
+- **IDR & Crypto Withdrawal:** **JANGAN diaktifkan** (bot tidak pernah menarik dana)
+
+Untuk memakai **Indodax Trade API 2.0 (TAPI v2)**, pilih versi kunci **V2** saat membuat di website (kunci V1 dan V2 tidak dapat dipertukarkan), lalu set `indodax.api_version: v2` di [config/bot.yaml](file:///c:/Kerjaan/kripto/bot-kripto/config/bot.yaml) dan uji baca-saja terlebih dahulu:
+
+```powershell
+.\.venv\Scripts\python.exe -m botkripto check-indodax
+```
+
 ## Mulai (Setup Awal)
 ```bash
 python -m venv .venv && source .venv/bin/activate

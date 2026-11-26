@@ -161,3 +161,14 @@ news:
 
 paths:
   db: data/bot.db
+
+indodax:
+  api_version: v1          # v1 (ccxt, API lama) | v2 (TAPI v2). Default v1 sampai v2 terbukti lewat uji manual
+  v2_base_url: "https://api.indodax.com"
+  v2_signature: "sha256"   # sha256 (resmi TAPI v2)
+  recv_window_ms: 5000
+  max_clock_skew_ms: 2000  # lebih besar dari ini: berhenti dengan pesan sinkronisasi jam
+  timeout_seconds: 10
+  fill_poll_seconds: 15    # batas menunggu order terisi sebelum batal
+  deadman_enabled: false   # Fase 6, opsional
+  deadman_countdown_ms: 120000

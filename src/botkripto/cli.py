@@ -4,20 +4,30 @@ import sys
 from . import config as cfgmod
 
 
+def build_live_broker(cfg):
+    from .broker import IndodaxBroker, IndodaxV2Broker
+    ver = str((cfg.get("indodax") or {}).get("api_version") or "v1").strip().lower()
+    if ver == "v1":
+        return IndodaxBroker(cfg)
+    if ver == "v2":
+        return IndodaxV2Broker(cfg)
+    raise RuntimeError(f"indodax.api_version tidak dikenal: {ver!r} (harus v1 atau v2)")
+
+
 def build_bot(cfg, live: bool, allow_telegram_live=False):
     from .store import Store
     from .data import IndodaxMarket
-    from .broker import PaperBroker, IndodaxBroker
+    from .broker import PaperBroker
     from .risk import RiskManager
     from .ai import Analyst
     from .notify import Notifier
     from .context import gather
     store = Store(cfg["paths"]["db"])
-    broker = IndodaxBroker(cfg) if live else PaperBroker(cfg)
+    broker = build_live_broker(cfg) if live else PaperBroker(cfg)
     from .runner import Bot
     ttl = cfg.get("chat_market", {}).get("context_cache_seconds", 300)
     return Bot(cfg, store, IndodaxMarket(cfg), broker, RiskManager(cfg, store), Analyst(cfg), Notifier(),
-               lambda: gather(cfg), live_broker_factory=lambda: IndodaxBroker(cfg),
+               lambda: gather(cfg), live_broker_factory=lambda: build_live_broker(cfg),
                allow_telegram_live=allow_telegram_live,
                chat_market=IndodaxMarket(cfg), chat_ctx_fn=lambda: gather(cfg, ttl=ttl),
                chat_async=True, panel_async=True, paper_broker_factory=lambda: PaperBroker(cfg))
@@ -93,6 +103,58 @@ def _check_ai(cfg, a) -> int:
     return 0 if ok else 1
 
 
+def _check_indodax(cfg, client=None) -> int:
+    import os
+    from . import indodax_v2 as v2, security
+    icfg = cfg.get("indodax") or {}
+    ver = str(icfg.get("api_version") or "v1").strip().lower()
+    print(f"== Diagnosa Indodax (api_version={ver}) ==")
+    if ver != "v2" and client is None:
+        print("[INFO] indodax.api_version masih 'v1'. Ubah ke 'v2' di config/bot.yaml untuk menguji TAPI v2.")
+        return 0
+    if client is None:
+        base_url = (os.environ.get("INDODAX_V2_BASE_URL") or icfg.get("v2_base_url") or "").strip()
+        sig_alg = (icfg.get("v2_signature") or "").strip()
+        if not base_url or not sig_alg:
+            print("[GAGAL] v2_base_url atau v2_signature kosong. Lihat docs/indodax_v2_spec.md.")
+            return 1
+        if not security.is_safe_base_url(base_url):
+            print("[GAGAL] v2_base_url wajib menggunakan HTTPS.")
+            return 1
+        key = os.environ.get("INDODAX_API_KEY") or ""
+        sec = os.environ.get("INDODAX_API_SECRET") or ""
+        if not key or not sec:
+            print("[GAGAL] INDODAX_API_KEY / INDODAX_API_SECRET belum diisi di .env.")
+            return 1
+        client = v2.IndodaxV2Client(
+            base_url=base_url, api_key=key, secret_key=sec, signature_alg=sig_alg,
+            recv_window_ms=int(icfg.get("recv_window_ms", 5000)),
+            max_clock_skew_ms=int(icfg.get("max_clock_skew_ms", 2000)),
+            timeout_seconds=float(icfg.get("timeout_seconds", 10)),
+        )
+    try:
+        acc = client.get_balances()
+        idr_free = 0.0
+        for item in acc.get("balances") or []:
+            if str(item.get("asset", "")).upper() == "IDR":
+                idr_free = float(item.get("free") or 0)
+                break
+        can_trade = acc.get("canTrade")
+        print("[OK   ] HTTPS, selisih jam, tanda tangan HMAC-SHA256, dan izin View berfungsi.")
+        print(f"[OK   ] Saldo IDR bebas: Rp{idr_free:,.0f}")
+        if can_trade is True:
+            print("[OK   ] Izin Spot Trading (canTrade): aktif.")
+        elif can_trade is False:
+            print("[GAGAL] Izin Spot Trading (canTrade): TIDAK aktif pada kunci API V2 ini.")
+            return 1
+        else:
+            print("[INFO ] Izin trade tidak dapat diverifikasi tanpa order.")
+        return 0
+    except Exception as exc:
+        print(f"[GAGAL] {security.redact_keys(str(exc))}")
+        return 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="botkripto")
     ap.add_argument("--config", default="config/bot.yaml")
@@ -113,6 +175,7 @@ def main(argv=None):
     c.add_argument("--sidang", action="store_true", help="jalankan 1 sidang parlemen nyata (data sintetis; memakai token)")
     c.add_argument("--matikan", default="", help="simulasi: anggap provider ini mati, mis. claude,kimi (hanya untuk --sidang)")
     c.add_argument("--strict", action="store_true", help="exit 1 bila ada provider yang gagal (default: 1 hanya bila semua gagal)")
+    sub.add_parser("check-indodax", help="uji koneksi, jam, tanda tangan, dan izin Indodax V2 (baca-saja)")
     sub.add_parser("status", help="tampilkan status")
     z = sub.add_parser("reset-halt", help="hidupkan lagi setelah halt (tinjau manual dulu)")
     z.add_argument("--confirm", action="store_true")
@@ -136,6 +199,8 @@ def main(argv=None):
         print(f"{len(df)} candle -> {a.out}")
     elif a.cmd == "check-ai":
         sys.exit(_check_ai(cfg, a))
+    elif a.cmd == "check-indodax":
+        sys.exit(_check_indodax(cfg))
     elif a.cmd == "status":
         from .store import Store
         s = Store(cfg["paths"]["db"])
