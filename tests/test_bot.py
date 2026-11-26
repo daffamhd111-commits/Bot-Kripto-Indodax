@@ -1,4 +1,5 @@
 import json
+from typing import Any
 import pandas as pd
 import pytest
 from botkripto.ai import Verdict
@@ -10,7 +11,10 @@ from helpers import cfg, synth
 
 
 class Notif:
-    def __init__(self): self.msgs, self.cmds, self.messages = [], [], []
+    def __init__(self):
+        self.msgs: list[str] = []
+        self.cmds: list[str] = []
+        self.messages: list[str] = []
     def send(self, t): self.msgs.append(t)
     def poll_messages(self):
         commands, self.cmds = self.cmds, []
@@ -32,7 +36,7 @@ class Market:
 class FakeAI:
     def __init__(self, allow=True, mult=1.0):
         self.v = Verdict(allow, mult if allow else 0, 0.5, "tes", [])
-        self.chat_calls = []
+        self.chat_calls: list[tuple[Any, ...]] = []
     def review(self, pair, sig, ctx): return self.v
     def chat(self, question, market_context, history):
         self.chat_calls.append((question, market_context, history))
@@ -224,7 +228,10 @@ def test_telegram_live_requires_runtime_opt_in():
 
 
 class FakeEx:
-    def __init__(self, fill=True): self.fill, self.canceled, self.orders = fill, False, []
+    def __init__(self, fill=True):
+        self.fill = fill
+        self.canceled = False
+        self.orders: list[tuple[Any, ...]] = []
     def fetch_ticker(self, p): return {"ask": 1_000_000, "bid": 999_000}
     def price_to_precision(self, p, x): return str(round(x))
     def amount_to_precision(self, p, x): return str(round(x, 8))

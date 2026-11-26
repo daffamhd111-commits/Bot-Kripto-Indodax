@@ -2,6 +2,7 @@
 import concurrent.futures as cf
 import time
 from dataclasses import asdict
+from typing import Any
 import pandas as pd
 from . import signals
 from .broker import OrderStatusUnknown
@@ -23,18 +24,18 @@ TRADING_COMMANDS = (
 
 class Bot:
     def __init__(self, cfg, store, market, broker, risk, analyst, notifier, ctx_fn, clock=time.time,
-                 live_broker_factory=None, allow_telegram_live=False,
-                 chat_market=None, chat_ctx_fn=None, chat_async=False, panel_async=False,
-                 paper_broker_factory=None):
+                 live_broker_factory: Any = None, allow_telegram_live: bool = False,
+                 chat_market: Any = None, chat_ctx_fn: Any = None, chat_async: bool = False,
+                 panel_async: bool = False, paper_broker_factory: Any = None):
         self.cfg, self.store, self.market, self.broker = cfg, store, market, broker
         self.risk, self.analyst, self.notify, self.ctx_fn, self.clock = risk, analyst, notifier, ctx_fn, clock
-        self.live_broker_factory = live_broker_factory
-        self.paper_broker_factory = paper_broker_factory
+        self.live_broker_factory: Any = live_broker_factory
+        self.paper_broker_factory: Any = paper_broker_factory
         self.allow_telegram_live = allow_telegram_live
-        self.live_confirmation_deadline = None
+        self.live_confirmation_deadline: float | None = None
         self.trading_scan_offset = 0
-        self.trading_scan_universe = []
-        self._pair_returns = {}
+        self.trading_scan_universe: list[str] = []
+        self._pair_returns: dict[str, list[float]] = {}
         # Chat memakai instance pasar sendiri (ccxt tidak thread-safe) dan, bila async, thread sendiri
         # agar panggilan LLM berdetik-detik tidak menunda stop loss.
         self.chat = TelegramChat(cfg, chat_market or market, analyst, notifier, chat_ctx_fn or ctx_fn)
@@ -42,11 +43,11 @@ class Bot:
         self.errors = 0
         self.loops = 0
         self._base_risk = (cfg["risk"]["risk_per_trade_idr"], cfg["risk"]["max_open_positions"])
-        self._notified = set()
+        self._notified: set[str] = set()
         # Panel AI di thread sendiri (panel_async): stop & batas rugi TIDAK menunggu AI (Arsitektur v2, bagian 1-2).
         self.panel_async = panel_async
-        self._panel_job = None
-        self._panel_pool = None
+        self._panel_job: dict[str, Any] | None = None
+        self._panel_pool: cf.ThreadPoolExecutor | None = None
 
     # ---------- util ----------
     def _status_text(self, prices):
