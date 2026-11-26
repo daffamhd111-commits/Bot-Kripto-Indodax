@@ -18,7 +18,43 @@ berita RSS + Fear&Greed ─► filter kata kunci ─────┼─► Panel 
 - `runner.py` loop, stop loss, halt, rekonsiliasi saldo (live), dan perintah Telegram yang dibatasi.
 - `backtest.py` biaya + slippage + batas rugi yang sama (tanpa AI/berita).
 
-## Mulai
+## Cara Menjalankan (1 Perintah + Kontrol Penuh via Telegram)
+
+Anda cukup menjalankan **satu perintah** di PowerShell (tanpa perlu mengedit `config/bot.yaml` saat berpindah mode):
+
+```powershell
+.\.venv\Scripts\python.exe -m botkripto run
+```
+*(atau cukup `.\.venv\Scripts\python.exe -m botkripto`)*
+
+Bot akan mulai dalam mode `paper` (simulasi) sambil melayani chat Telegram. Setelah berjalan, seluruh kendali dilakukan langsung dari Telegram:
+
+| Perintah Telegram | Fungsi |
+| --- | --- |
+| `/status` | Cek mode aktif (`chat` / `paper` / `live`), status entri (`ON`/`OFF`), PnL, dan posisi |
+| `/mode chat` | Mode **hanya chat** (tidak memindai pasar atau membuat order; stop loss posisi lama tetap dipantau) |
+| `/mode paper` | Pindah ke **paper trading** (simulasi uang virtual dengan data pasar nyata) |
+| `/mode live` | Minta aktivasi **live trading** (uang asli) — butuh konfirmasi 2 langkah |
+| `/confirm-live YES` | Konfirmasi pindah ke `live` (berlaku 60 detik; modal otomatis disamakan ke saldo IDR bebas Indodax, entri tetap `OFF` sampai `/start`) |
+| `/cancel-live` | Batalkan permintaan pindah ke `live` |
+| `/start` | Aktifkan entri trading baru (pada mode `paper` atau `live`) |
+| `/stop` | Hentikan entri trading baru (posisi lama tetap dipantau stop loss-nya; chat tetap aktif) |
+| `/flat` | Jual darurat semua posisi tercatat dan aktifkan `HALT` |
+| `/modal` | Lihat modal aktif (`capital_idr`) |
+| `/modal <jumlah>` | Ubah batas modal bot secara langsung (contoh: `/modal 2000000`) |
+| `/modal auto` | Sinkronkan modal otomatis ke saldo IDR bebas Indodax (khusus mode `live`) |
+| `/fee` | Lihat konfigurasi biaya saat ini (`fee`, `cfx`, `pajak_jual`, `slippage`, total roundtrip) |
+| `/fee <fee%> [pajak%] [cfx%] [slip%]` | Ubah persentase biaya tanpa mengedit file (contoh: `/fee 0.30 0.21 0.02 0.10`) |
+| `/help` | Tampilkan daftar perintah |
+| `/reset-chat` | Bersihkan riwayat percakapan chat AI |
+| *(teks biasa)* | Tanya analisis kripto/pasar ke Parlemen AI (tidak pernah membuat order) |
+
+Catatan otomatis saat mode `live`:
+- `capital_idr` otomatis diselaraskan ke saldo IDR bebas akun Indodax saat `/confirm-live YES` berhasil (dapat dibatasi ulang kapan saja dengan `/modal <jumlah>`).
+- Batas minimum order per pair otomatis dibaca dari Indodax (`load_markets()`), sehingga order di bawah batas resmi bursa akan ditolak sebelum dikirim.
+- Tarif `fee` dan `pajak_jual` tidak disediakan otomatis oleh API Indodax (`ccxt`), jadi gunakan nilai konservatif bawaan atau sesuaikan lewat `/fee` di Telegram.
+
+## Mulai (Setup Awal)
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"

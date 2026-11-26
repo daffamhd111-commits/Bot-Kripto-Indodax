@@ -7,6 +7,7 @@ from . import signals
 from .broker import OrderStatusUnknown
 from . import guard, parliament_audit
 from .chat import ChatWorker, TelegramChat
+from .config import cost_fractions
 from .store import Position
 
 
@@ -14,7 +15,10 @@ def utc_day(ts: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(ts))
 
 
-TRADING_COMMANDS = ("/help", "/status", "/mode", "/start", "/stop", "/flat", "/live", "/confirm-live", "/cancel-live")
+TRADING_COMMANDS = (
+    "/help", "/status", "/mode", "/modal", "/fee", "/start", "/stop", "/flat",
+    "/live", "/confirm-live", "/cancel-live",
+)
 
 
 class Bot:
@@ -430,6 +434,13 @@ class Bot:
         if not dec.approved:
             self.notify.send(f"TOLAK {pair}: {dec.reason}")
             return
+        if self.broker.live and hasattr(self.broker, "min_order_idr"):
+            pair_min = self.broker.min_order_idr(pair)
+            if pair_min and dec.idr_amount < pair_min:
+                reason = f"ukuran order {dec.idr_amount:,.0f} di bawah minimum bursa {pair_min:,.0f}"
+                self.store.log(pair, "risk", {"approved": False, "amount": dec.idr_amount, "reason": reason})
+                self.notify.send(f"TOLAK {pair}: {reason}")
+                return
         open_positions = self.store.positions()
         if open_positions:
             open_risks = {p.pair: max(0.0, p.qty * (p.entry_price - p.stop_price)) for p in open_positions}
@@ -492,7 +503,8 @@ class Bot:
             return
         try:
             live_broker = self.live_broker_factory()
-            if live_broker.quote_balance() < self.cfg["risk"]["min_order_idr"]:
+            live_bal = live_broker.quote_balance()
+            if live_bal < self.cfg["risk"]["min_order_idr"]:
                 raise RuntimeError("saldo IDR bebas di bawah minimum order")
         except Exception as exc:
             self.live_confirmation_deadline = None
@@ -501,8 +513,13 @@ class Bot:
         self.live_confirmation_deadline = None
         self.broker = live_broker
         self.cfg["mode"] = "live"
+        self.cfg["capital_idr"] = live_bal
         self.store.set("entries_disabled", True)
-        self.notify.send("Mode live aktif, tetapi entry masih OFF. Pastikan saldo, pair, dan risiko benar; kirim /start untuk mengizinkan entry.")
+        self.notify.send(
+            f"Mode live aktif (modal otomatis disesuaikan ke saldo IDR bebas Rp{live_bal:,.0f}), "
+            "tetapi entry masih OFF. Gunakan /modal <jumlah> bila ingin membatasi modal, "
+            "lalu kirim /start untuk mengizinkan entry."
+        )
 
     def _switch_mode(self, target: str):
         target = target.strip().lower()
@@ -530,16 +547,82 @@ class Bot:
         else:
             self.notify.send(f"Mode saat ini: {self.cfg['mode']}. Gunakan: /mode chat | /mode paper | /mode live")
 
+    def _set_capital(self, arg: str):
+        arg = arg.strip().lower()
+        if not arg:
+            self.notify.send(f"Modal aktif: Rp{self.cfg['capital_idr']:,.0f}. Gunakan: /modal <jumlah> atau /modal auto (khusus live).")
+            return
+        if arg == "auto":
+            if not self.broker.live:
+                self.notify.send("/modal auto hanya tersedia di mode live.")
+                return
+            try:
+                bal = self.broker.quote_balance()
+            except Exception as exc:
+                self.notify.send(f"Gagal membaca saldo Indodax ({type(exc).__name__}).")
+                return
+            self.cfg["capital_idr"] = bal
+            self.notify.send(f"Modal disesuaikan otomatis ke saldo IDR bebas Indodax: Rp{bal:,.0f}.")
+            return
+        try:
+            amount = float(arg.replace("_", "").replace(",", ""))
+        except ValueError:
+            self.notify.send("Format salah. Contoh: /modal 2000000 atau /modal auto")
+            return
+        min_ord = self.cfg["risk"]["min_order_idr"]
+        if amount < min_ord:
+            self.notify.send(f"Modal minimal Rp{min_ord:,.0f}.")
+            return
+        self.cfg["capital_idr"] = amount
+        self.notify.send(f"Modal bot diubah menjadi Rp{amount:,.0f}.")
+
+    def _set_fees(self, args: list[str]):
+        f = self.cfg["fees"]
+        if not args:
+            rt = self.risk.cost["roundtrip"] * 100
+            self.notify.send(
+                f"Biaya saat ini: fee={f['fee_per_side_pct']}% | cfx={f['cfx_per_side_pct']}% | "
+                f"pajak_jual={f['tax_sell_pct']}% | slippage={f['slippage_pct']}% (roundtrip={rt:.2f}%).\n"
+                "Ubah: /fee <fee%> [pajak_jual%] [cfx%] [slippage%]"
+            )
+            return
+        try:
+            vals = [float(x.replace("%", "").replace(",", ".")) for x in args[:4]]
+        except ValueError:
+            self.notify.send("Format salah. Contoh: /fee 0.30 0.21 0.02 0.10")
+            return
+        if any(v < 0 or v >= 10 for v in vals):
+            self.notify.send("Nilai persentase biaya harus antara 0 dan 10.")
+            return
+        keys = ("fee_per_side_pct", "tax_sell_pct", "cfx_per_side_pct", "slippage_pct")
+        for k, v in zip(keys, vals):
+            f[k] = v
+        self.risk.cost = cost_fractions(self.cfg)
+        self.broker.c = cost_fractions(self.cfg)
+        rt = self.risk.cost["roundtrip"] * 100
+        self.notify.send(
+            f"Biaya diperbarui: fee={f['fee_per_side_pct']}% | cfx={f['cfx_per_side_pct']}% | "
+            f"pajak_jual={f['tax_sell_pct']}% | slippage={f['slippage_pct']}% (roundtrip={rt:.2f}%)."
+        )
+
     def _command(self, message):
         parts = message.strip().split()
         cmd = parts[0].lower() if parts else ""
         prices = {p.pair: self._safe_price(p.pair) or p.entry_price for p in self.store.positions()}
         if cmd == "/help":
-            self.notify.send("Perintah: /status, /mode chat|paper|live, /start, /stop, /flat, /live, /confirm-live YES, /cancel-live. Teks biasa hanya untuk chat analisis dan tidak pernah membuat order.")
+            self.notify.send(
+                "Perintah: /status, /mode chat|paper|live, /modal <jumlah|auto>, /fee <fee%> [pajak%] [cfx%] [slip%], "
+                "/start, /stop, /flat, /live, /confirm-live YES, /cancel-live. "
+                "Teks biasa hanya untuk chat analisis dan tidak pernah membuat order."
+            )
         elif cmd == "/status":
             self.notify.send(self._status_text(prices))
         elif cmd == "/mode":
             self._switch_mode(parts[1] if len(parts) > 1 else "")
+        elif cmd == "/modal":
+            self._set_capital(parts[1] if len(parts) > 1 else "")
+        elif cmd == "/fee":
+            self._set_fees(parts[1:])
         elif cmd == "/stop":
             self.store.set("entries_disabled", True)
             self.notify.send("Entri baru dinonaktifkan (/stop). Posisi lama dan chat tetap berjalan.")

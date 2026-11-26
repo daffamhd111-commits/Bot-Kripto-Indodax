@@ -76,6 +76,23 @@ class IndodaxBroker(BaseBroker):
                 raise RuntimeError("INDODAX_API_KEY / INDODAX_API_SECRET belum diisi")
             exchange = ccxt.indodax({"apiKey": key, "secret": sec, "enableRateLimit": True})
         self.ex = exchange
+        self._markets_loaded = False
+
+    def min_order_idr(self, pair: str) -> float | None:
+        """Ambil batas minimum order (cost IDR) resmi dari bursa via load_markets()."""
+        load = getattr(self.ex, "load_markets", None)
+        if load is None:
+            return None
+        try:
+            if not self._markets_loaded:
+                load()
+                self._markets_loaded = True
+            market = (getattr(self.ex, "markets", None) or {}).get(pair) or {}
+            cost_min = (market.get("limits") or {}).get("cost", {}).get("min")
+            val = float(cost_min) if cost_min is not None else 0.0
+            return val if val > 0 else None
+        except Exception:
+            return None
 
     def _wait(self, order, pair, side):
         oid = order.get("id")

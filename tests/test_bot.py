@@ -304,7 +304,28 @@ def test_telegram_mode_switch_chat_paper_live():
     bot._command("/mode live")
     bot._command("/confirm-live YES")
     assert bot.broker.live and bot.cfg["mode"] == "live"
+    assert bot.cfg["capital_idr"] == 500_000
     assert store.get("entries_disabled") is True
+
+    bot._command("/modal 2500000")
+    assert bot.cfg["capital_idr"] == 2_500_000
+    bot._command("/modal auto")
+    assert bot.cfg["capital_idr"] == 500_000
+
+    bot._command("/fee 0.25 0.20 0.02 0.05")
+    assert bot.cfg["fees"]["fee_per_side_pct"] == 0.25
+    assert bot.cfg["fees"]["tax_sell_pct"] == 0.20
+    assert abs(bot.risk.cost["roundtrip"] - ((2 * 0.0027) + 0.0020 + 0.0010)) < 1e-9
 
     bot._command("/mode paper")
     assert not bot.broker.live and bot.cfg["mode"] == "paper"
+
+
+def test_indodax_broker_min_order_idr():
+    class MarketEx(FakeEx):
+        markets = {"BTC/IDR": {"limits": {"cost": {"min": 100_000}}}}
+        def load_markets(self): return self.markets
+
+    b = IndodaxBroker(cfg(), MarketEx())
+    assert b.min_order_idr("BTC/IDR") == 100_000
+    assert b.min_order_idr("ETH/IDR") is None
