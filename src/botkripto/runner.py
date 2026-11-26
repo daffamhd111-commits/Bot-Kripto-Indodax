@@ -238,7 +238,7 @@ class Bot:
         # panel dapat membandingkan kandidat pada candle yang sama.
         if self.cfg.get("mode") == "chat":
             return
-        entry_candidates: list[dict[str, Any]] = []
+        entry_candidates = []
         for pair in scan_pairs:
             try:
                 df = self.market.candles(pair)
