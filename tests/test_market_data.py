@@ -89,10 +89,17 @@ def test_indodax_market_applies_configurable_request_pacing(monkeypatch):
     monkeypatch.setattr("ccxt.indodax", fake_indodax)
     c = cfg()
     c["trading_market"] = {"request_interval_ms": 250}
+    slept = []
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda s: slept.append(s))
+    monkeypatch.setattr("botkripto.data.time.monotonic", lambda: 10.0)
 
-    IndodaxMarket(c)
+    m = IndodaxMarket(c)
+    m._pace()
+    m._pace()
 
-    assert captured == {"enableRateLimit": True, "rateLimit": 250}
+    # Rate limiter ccxt dimatikan: ccxt membebankan history_v2 = 5 unit (350 ms jadi ~1,75 s).
+    assert captured == {"enableRateLimit": False}
+    assert slept == [0.25]
 
 
 def test_indodax_market_candles_caches_within_ttl():

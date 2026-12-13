@@ -43,7 +43,9 @@ def check_modal(cfg: dict, stops_pct=(1.5, 2.0, 3.0, 4.0, 6.0)) -> dict:
     return {"modal_idr": capital, "min_order_idr": min_order, "biaya_putaran_pct": round(rt * 100, 3),
             "batas_ukuran_eksposur_idr": round(exposure_cap), "batas_ukuran_gap_idr": None if gap_cap == float("inf") else round(gap_cap),
             "baris": rows, "catatan": notes,
-            "peringatan": "fee/pajak/min_order di config berlabel placeholder: cocokkan dengan Profil akun Indodax sebelum percaya angka ini"}
+            "peringatan": ("fee taker resmi 0,20% (Indodax, 2026-12-13) tetapi config memakai 0,30% konservatif; "
+                           "minimum order resmi Rp10.000 tetapi bot memakai Rp50.000; tarif pajak penjualan BELUM "
+                           "diverifikasi ulang — cocokkan dengan Profil akun Indodax sebelum percaya angka ini")}
 
 
 def format_text(result: dict) -> str:

@@ -1,0 +1,1011 @@
+{
+  "ts": 1797146023,
+  "catatan": "BACA-SAJA; data publik Indodax; tanpa kunci API; tanpa order",
+  "sumber": {
+    "pairs": "https://indodax.com/api/pairs",
+    "ticker": "https://api.indodax.com/api/v2/ticker/24hr",
+    "depth": "https://api.indodax.com/api/v2/depth?symbol={symbol}&limit={limit}",
+    "candle": "https://indodax.com/tradingview/history_v2",
+    "rate_limit_resmi": {
+      "v1_per_menit": 180,
+      "v2_per_menit": 300
+    }
+  },
+  "fee_resmi": {
+    "taker_pct": [
+      0.2
+    ],
+    "maker_pct": [
+      0.1
+    ],
+    "min_order_idr": [
+      10000.0
+    ]
+  },
+  "volume_dan_spread": {
+    "jumlah_pair_idr": 388,
+    "jumlah_terpantau": 377,
+    "maintenance_atau_suspend": [
+      "ACEIDR",
+      "AEROIDR",
+      "HIVEIDR",
+      "INJIDR",
+      "ONTIDR",
+      "PNUTIDR",
+      "RVNIDR",
+      "STIKIDR",
+      "TELIDR",
+      "VEXIDR",
+      "ZILIDR"
+    ],
+    "volume_idr_24j_persentil": {
+      "p10": 347973.0,
+      "p25": 1388223.0,
+      "p50": 7821584.0,
+      "p60": 13676592.0,
+      "p70": 36775818.0,
+      "p75": 69010210.0,
+      "p80": 94436719.0,
+      "p90": 245178734.0,
+      "p95": 788823367.0,
+      "p99": 5027827591.0
+    },
+    "spread_pct_persentil_semua": {
+      "p10": 0.41,
+      "p25": 0.799,
+      "p50": 2.077,
+      "p75": 4.2,
+      "p90": 8.258,
+      "p95": 12.384,
+      "p99": 24.734
+    },
+    "pair_lolos_ambang_volume": {
+      "50000000": 103,
+      "100000000": 71,
+      "250000000": 37,
+      "500000000": 25,
+      "1000000000": 17,
+      "2000000000": 10
+    },
+    "spread_pada_ambang_volume": {
+      "50000000": {
+        "p50": 0.745,
+        "p75": 1.952,
+        "p90": 4.076,
+        "p95": 6.177,
+        "p99": 39.564
+      },
+      "100000000": {
+        "p50": 0.608,
+        "p75": 1.863,
+        "p90": 3.662,
+        "p95": 5.731,
+        "p99": 17.831
+      },
+      "250000000": {
+        "p50": 0.283,
+        "p75": 0.629,
+        "p90": 1.144,
+        "p95": 1.904,
+        "p99": 2.106
+      },
+      "500000000": {
+        "p50": 0.216,
+        "p75": 0.608,
+        "p90": 0.952,
+        "p95": 1.179,
+        "p99": 1.881
+      },
+      "1000000000": {
+        "p50": 0.216,
+        "p75": 0.512,
+        "p90": 0.683,
+        "p95": 0.814,
+        "p99": 1.12
+      },
+      "2000000000": {
+        "p50": 0.093,
+        "p75": 0.198,
+        "p90": 0.265,
+        "p95": 0.462,
+        "p99": 0.62
+      }
+    }
+  },
+  "premium_lokal": {
+    "usdt_idr": 18483.0,
+    "pairs": {
+      "BTC": -0.166,
+      "ETH": 1.699
+    },
+    "abs_pct": {
+      "p50": 0.932,
+      "p75": 1.316,
+      "p90": 1.546,
+      "p100": 1.699
+    },
+    "maks_abs_pct": 1.699
+  },
+  "kedalaman": {
+    "top_n": 40,
+    "agregat_slippage_pct": {
+      "buy_50000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "p95": 0.0,
+        "p99": 0.0002
+      },
+      "sell_50000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "p95": 0.0,
+        "p99": 0.0397
+      },
+      "buy_100000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0006,
+        "p95": 0.0155,
+        "p99": 0.088
+      },
+      "sell_100000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "p95": 0.001,
+        "p99": 0.0951
+      },
+      "buy_200000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0317,
+        "p95": 0.1548,
+        "p99": 0.6205
+      },
+      "sell_200000": {
+        "p50": 0.0,
+        "p75": 0.0,
+        "p90": 0.0,
+        "p95": 0.0037,
+        "p99": 0.1425
+      }
+    },
+    "per_pair": {
+      "USDTIDR": {
+        "quote_volume_idr": 64625179600.0,
+        "spread_pct": 0.005410523468145544,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "BTCIDR": {
+        "quote_volume_idr": 15965019475.0,
+        "spread_pct": 0.013421917992081069,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "SKYAIIDR": {
+        "quote_volume_idr": 9999168689.0,
+        "spread_pct": 0.14154281670205238,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0704,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.1059,
+        "slippage_sell_200000": 0.0
+      },
+      "EDENIDR": {
+        "quote_volume_idr": 9274993118.0,
+        "spread_pct": 0.22111663902708678,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "RIVERIDR": {
+        "quote_volume_idr": 3686617425.0,
+        "spread_pct": 0.659156869496778,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "SOLIDR": {
+        "quote_volume_idr": 3321016436.0,
+        "spread_pct": 0.09406622952439686,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "FARTCOINIDR": {
+        "quote_volume_idr": 3281355473.0,
+        "spread_pct": 0.09186954524575103,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "ETHIDR": {
+        "quote_volume_idr": 3145617722.0,
+        "spread_pct": 0.08360140304963379,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "XRPIDR": {
+        "quote_volume_idr": 2439121507.0,
+        "spread_pct": 0.07537085888519647,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0126,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0234,
+        "slippage_sell_200000": 0.0
+      },
+      "HYPEIDR": {
+        "quote_volume_idr": 2114088001.0,
+        "spread_pct": 0.21640830552296775,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "DOGEIDR": {
+        "quote_volume_idr": 1893120384.0,
+        "spread_pct": 0.3331482509716824,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "PIEVERSEIDR": {
+        "quote_volume_idr": 1755957385.0,
+        "spread_pct": 0.6288487322172257,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0002,
+        "slippage_sell_200000": 0.0
+      },
+      "BEATIDR": {
+        "quote_volume_idr": 1494693404.0,
+        "spread_pct": 0.5121638924455826,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "MOGIDR": {
+        "quote_volume_idr": 1277459021.0,
+        "spread_pct": 0.718132854578095,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "PEPEIDR": {
+        "quote_volume_idr": 1183181069.0,
+        "spread_pct": 0.158442231518152,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "PORTALIDR": {
+        "quote_volume_idr": 1141769693.0,
+        "spread_pct": 0.2828854314002829,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0012
+      },
+      "PIPPINIDR": {
+        "quote_volume_idr": 1033493000.0,
+        "spread_pct": 1.1970891890154016,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "KITEIDR": {
+        "quote_volume_idr": 839426842.0,
+        "spread_pct": 0.07323324789454412,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "SQDIDR": {
+        "quote_volume_idr": 798721530.0,
+        "spread_pct": 0.60790273556231,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "SHELLIDR": {
+        "quote_volume_idr": 786348826.0,
+        "spread_pct": 1.1084718923198733,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "USDCIDR": {
+        "quote_volume_idr": 728534522.0,
+        "spread_pct": 0.1460920379839299,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "PONKEIDR": {
+        "quote_volume_idr": 684630078.0,
+        "spread_pct": 2.0964360587002098,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.1465,
+        "slippage_sell_200000": 0.0
+      },
+      "BNBIDR": {
+        "quote_volume_idr": 681115642.0,
+        "spread_pct": 0.5969934674480913,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "ADAIDR": {
+        "quote_volume_idr": 599250189.0,
+        "spread_pct": 0.043243243243243246,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0651,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.1431,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.2013
+      },
+      "UAIIDR": {
+        "quote_volume_idr": 555515304.0,
+        "spread_pct": 0.19175455417066153,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "QNTIDR": {
+        "quote_volume_idr": 475182631.0,
+        "spread_pct": 0.29733148408024396,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "ONDOIDR": {
+        "quote_volume_idr": 457128195.0,
+        "spread_pct": 0.04988775255674732,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "JELLYJELLYIDR": {
+        "quote_volume_idr": 450268867.0,
+        "spread_pct": 0.6084253286556194,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "MYXIDR": {
+        "quote_volume_idr": 450228592.0,
+        "spread_pct": 1.0169491525423728,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "PENGUIDR": {
+        "quote_volume_idr": 398770996.0,
+        "spread_pct": 0.6192868319196205,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0015,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0024,
+        "slippage_sell_200000": 0.0
+      },
+      "STRKIDR": {
+        "quote_volume_idr": 396342359.0,
+        "spread_pct": 0.42765502494654317,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "CSTIDR": {
+        "quote_volume_idr": 379246523.0,
+        "spread_pct": 1.855861272727732,
+        "slippage_buy_50000": 0.0004,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0005,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0008,
+        "slippage_sell_200000": 0.0002
+      },
+      "NEARIDR": {
+        "quote_volume_idr": 378663416.0,
+        "spread_pct": 0.22922267804925076,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "ENAIDR": {
+        "quote_volume_idr": 367035718.0,
+        "spread_pct": 0.2136752136752137,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "LTCIDR": {
+        "quote_volume_idr": 350915526.0,
+        "spread_pct": 0.2695417789757413,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "JOEIDR": {
+        "quote_volume_idr": 284796033.0,
+        "spread_pct": 2.1108179419525066,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0992,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.3123,
+        "slippage_sell_200000": 0.0
+      },
+      "SHIBIDR": {
+        "quote_volume_idr": 284534107.0,
+        "spread_pct": 0.7379585353343183,
+        "slippage_buy_50000": -0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": -0.0,
+        "slippage_sell_100000": 0.0199,
+        "slippage_buy_200000": -0.0,
+        "slippage_sell_200000": 0.0506
+      },
+      "MARSCOINIDR": {
+        "quote_volume_idr": 245562508.0,
+        "spread_pct": 0.4034969737726967,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "GIGAIDR": {
+        "quote_volume_idr": 244922884.0,
+        "spread_pct": 3.9215686274509802,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.0,
+        "slippage_sell_200000": 0.0
+      },
+      "TFUELIDR": {
+        "quote_volume_idr": 224247830.0,
+        "spread_pct": 4.11522633744856,
+        "slippage_buy_50000": 0.0,
+        "slippage_sell_50000": 0.0,
+        "slippage_buy_100000": 0.0,
+        "slippage_sell_100000": 0.0,
+        "slippage_buy_200000": 0.8176,
+        "slippage_sell_200000": 0.0
+      }
+    }
+  },
+  "candle": {
+    "BTCIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 0.547,
+      "gap_abs_pct_persentil": {
+        "p50": 0.0,
+        "p75": 0.04,
+        "p90": 0.095,
+        "p95": 0.134,
+        "p99": 0.235,
+        "p99.9": 0.504
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 0.558,
+        "p10": 0.628,
+        "p25": 0.79,
+        "p50": 1.017,
+        "p75": 1.58,
+        "p90": 2.458,
+        "p95": 2.935
+      },
+      "atr_pct_di_bawah_0_5": 3.107,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.789,
+        "p75": 1.309,
+        "p90": 2.022,
+        "p95": 2.739,
+        "p99": 5.063
+      }
+    },
+    "USDTIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 0.347,
+      "gap_abs_pct_persentil": {
+        "p50": 0.005,
+        "p75": 0.006,
+        "p90": 0.017,
+        "p95": 0.045,
+        "p99": 0.176,
+        "p99.9": 0.308
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 0.14,
+        "p10": 0.16,
+        "p25": 0.202,
+        "p50": 0.264,
+        "p75": 0.353,
+        "p90": 0.42,
+        "p95": 0.479
+      },
+      "atr_pct_di_bawah_0_5": 95.339,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.842,
+        "p75": 1.412,
+        "p90": 2.107,
+        "p95": 2.483,
+        "p99": 3.017
+      }
+    },
+    "SKYAIIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 3.069,
+      "gap_abs_pct_persentil": {
+        "p50": 0.189,
+        "p75": 0.461,
+        "p90": 0.767,
+        "p95": 0.954,
+        "p99": 1.502,
+        "p99.9": 2.515
+      },
+      "gap_ge_1_5_pct": 1.111,
+      "gap_ge_2_pct": 0.417,
+      "gap_ge_3_pct": 0.139,
+      "atr_pct_persentil": {
+        "p5": 2.336,
+        "p10": 2.538,
+        "p25": 3.075,
+        "p50": 4.403,
+        "p75": 6.27,
+        "p90": 8.715,
+        "p95": 9.991
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 15.113,
+      "volume_ratio_persentil": {
+        "p50": 0.655,
+        "p75": 1.26,
+        "p90": 2.46,
+        "p95": 3.164,
+        "p99": 5.733
+      }
+    },
+    "EDENIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 6.372,
+      "gap_abs_pct_persentil": {
+        "p50": 0.131,
+        "p75": 0.83,
+        "p90": 1.741,
+        "p95": 2.391,
+        "p99": 3.868,
+        "p99.9": 5.157
+      },
+      "gap_ge_1_5_pct": 13.056,
+      "gap_ge_2_pct": 7.639,
+      "gap_ge_3_pct": 3.194,
+      "atr_pct_persentil": {
+        "p5": 1.258,
+        "p10": 1.479,
+        "p25": 1.872,
+        "p50": 2.705,
+        "p75": 3.699,
+        "p90": 7.511,
+        "p95": 9.02
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 8.333,
+      "volume_ratio_persentil": {
+        "p50": 0.434,
+        "p75": 1.241,
+        "p90": 3.058,
+        "p95": 4.685,
+        "p99": 9.901
+      }
+    },
+    "RIVERIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 17.569,
+      "gap_abs_pct_persentil": {
+        "p50": 0.0,
+        "p75": 1.704,
+        "p90": 6.13,
+        "p95": 8.319,
+        "p99": 11.732,
+        "p99.9": 17.292
+      },
+      "gap_ge_1_5_pct": 25.556,
+      "gap_ge_2_pct": 23.333,
+      "gap_ge_3_pct": 19.306,
+      "atr_pct_persentil": {
+        "p5": 2.641,
+        "p10": 3.597,
+        "p25": 4.895,
+        "p50": 6.607,
+        "p75": 9.513,
+        "p90": 12.793,
+        "p95": 16.684
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 37.429,
+      "volume_ratio_persentil": {
+        "p50": 0.422,
+        "p75": 1.239,
+        "p90": 2.968,
+        "p95": 4.636,
+        "p99": 10.928
+      }
+    },
+    "SOLIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 1.171,
+      "gap_abs_pct_persentil": {
+        "p50": 0.04,
+        "p75": 0.111,
+        "p90": 0.188,
+        "p95": 0.252,
+        "p99": 0.431,
+        "p99.9": 0.989
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 1.061,
+        "p10": 1.255,
+        "p25": 1.526,
+        "p50": 1.797,
+        "p75": 2.335,
+        "p90": 2.848,
+        "p95": 3.361
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.821,
+        "p75": 1.248,
+        "p90": 1.861,
+        "p95": 2.457,
+        "p99": 3.849
+      }
+    },
+    "FARTCOINIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 1.823,
+      "gap_abs_pct_persentil": {
+        "p50": 0.093,
+        "p75": 0.238,
+        "p90": 0.441,
+        "p95": 0.579,
+        "p99": 0.881,
+        "p99.9": 1.442
+      },
+      "gap_ge_1_5_pct": 0.139,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 2.186,
+        "p10": 2.442,
+        "p25": 2.966,
+        "p50": 3.462,
+        "p75": 4.134,
+        "p90": 5.344,
+        "p95": 6.762
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 3.39,
+      "volume_ratio_persentil": {
+        "p50": 0.803,
+        "p75": 1.336,
+        "p90": 2.18,
+        "p95": 2.824,
+        "p99": 4.064
+      }
+    },
+    "ETHIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 1.07,
+      "gap_abs_pct_persentil": {
+        "p50": 0.018,
+        "p75": 0.08,
+        "p90": 0.136,
+        "p95": 0.188,
+        "p99": 0.31,
+        "p99.9": 0.683
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 0.713,
+        "p10": 0.877,
+        "p25": 1.136,
+        "p50": 1.416,
+        "p75": 1.984,
+        "p90": 2.587,
+        "p95": 3.022
+      },
+      "atr_pct_di_bawah_0_5": 0.706,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.701,
+        "p75": 1.216,
+        "p90": 2.189,
+        "p95": 3.031,
+        "p99": 5.408
+      }
+    },
+    "XRPIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 2.156,
+      "gap_abs_pct_persentil": {
+        "p50": 0.025,
+        "p75": 0.096,
+        "p90": 0.173,
+        "p95": 0.225,
+        "p99": 0.399,
+        "p99.9": 1.801
+      },
+      "gap_ge_1_5_pct": 0.278,
+      "gap_ge_2_pct": 0.139,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 1.002,
+        "p10": 1.238,
+        "p25": 1.457,
+        "p50": 1.914,
+        "p75": 2.39,
+        "p90": 3.315,
+        "p95": 4.109
+      },
+      "atr_pct_di_bawah_0_5": 0.282,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.767,
+        "p75": 1.386,
+        "p90": 2.21,
+        "p95": 2.811,
+        "p99": 4.357
+      }
+    },
+    "HYPEIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 1.227,
+      "gap_abs_pct_persentil": {
+        "p50": 0.047,
+        "p75": 0.135,
+        "p90": 0.246,
+        "p95": 0.342,
+        "p99": 0.557,
+        "p99.9": 1.196
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 1.339,
+        "p10": 1.528,
+        "p25": 1.788,
+        "p50": 2.29,
+        "p75": 2.95,
+        "p90": 4.103,
+        "p95": 4.816
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.762,
+        "p75": 1.329,
+        "p90": 2.134,
+        "p95": 2.605,
+        "p99": 3.931
+      }
+    },
+    "DOGEIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 1.111,
+      "gap_abs_pct_persentil": {
+        "p50": 0.07,
+        "p75": 0.137,
+        "p90": 0.214,
+        "p95": 0.291,
+        "p99": 0.568,
+        "p99.9": 1.092
+      },
+      "gap_ge_1_5_pct": 0.0,
+      "gap_ge_2_pct": 0.0,
+      "gap_ge_3_pct": 0.0,
+      "atr_pct_persentil": {
+        "p5": 1.049,
+        "p10": 1.223,
+        "p25": 1.536,
+        "p50": 1.871,
+        "p75": 2.277,
+        "p90": 3.082,
+        "p95": 3.839
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 0.0,
+      "volume_ratio_persentil": {
+        "p50": 0.716,
+        "p75": 1.331,
+        "p90": 2.217,
+        "p95": 3.093,
+        "p99": 4.913
+      }
+    },
+    "PIEVERSEIDR": {
+      "candle_4j": 721,
+      "gap_abs_pct_max": 18.983,
+      "gap_abs_pct_persentil": {
+        "p50": 0.047,
+        "p75": 0.616,
+        "p90": 1.897,
+        "p95": 3.78,
+        "p99": 8.924,
+        "p99.9": 17.703
+      },
+      "gap_ge_1_5_pct": 13.056,
+      "gap_ge_2_pct": 9.444,
+      "gap_ge_3_pct": 6.389,
+      "atr_pct_persentil": {
+        "p5": 1.361,
+        "p10": 1.537,
+        "p25": 2.751,
+        "p50": 5.359,
+        "p75": 7.791,
+        "p90": 10.931,
+        "p95": 12.895
+      },
+      "atr_pct_di_bawah_0_5": 0.0,
+      "atr_pct_di_atas_8": 23.023,
+      "volume_ratio_persentil": {
+        "p50": 0.416,
+        "p75": 1.295,
+        "p90": 2.73,
+        "p95": 4.427,
+        "p99": 9.767
+      }
+    }
+  },
+  "premium_histori": {
+    "catatan": "Premium = harga IDR di Indodax dibanding harga global (USDT) x USDTIDR, per jam.",
+    "BTC": {
+      "baris": 2881,
+      "premium_pct_persentil": {
+        "p50": 0.234,
+        "p75": 0.414,
+        "p90": 0.612,
+        "p95": 0.753,
+        "p99": 1.068
+      },
+      "premium_pct_max": 2.261,
+      "jam_lebih_2_pct": 0.03,
+      "jam_lebih_5_pct": 0.0
+    },
+    "ETH": {
+      "baris": 2881,
+      "premium_pct_persentil": {
+        "p50": 0.404,
+        "p75": 0.689,
+        "p90": 1.059,
+        "p95": 1.413,
+        "p99": 2.678
+      },
+      "premium_pct_max": 6.518,
+      "jam_lebih_2_pct": 2.26,
+      "jam_lebih_5_pct": 0.14
+    }
+  },
+  "batas_riwayat": {
+    "candle_1h_per_respons": 649,
+    "rentang_diminta_hari": 62,
+    "catatan": "respons tunggal dipotong server; perlu paginasi until untuk riwayat lebih panjang"
+  },
+  "durasi_detik": 57.7
+}

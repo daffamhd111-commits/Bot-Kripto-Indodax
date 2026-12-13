@@ -64,7 +64,10 @@ def test_check_modal_flags_cost_drag_and_target_requirement():
     res = feasibility.check_modal(conf())
     row = next(r for r in res["baris"] if r["stop_pct"] == 2.0)
     assert res["biaya_putaran_pct"] > 0.8 and row["target_minimum_pct"] > 6 and row["penuh_di_atas_min_order"]
-    assert any("memakan banyak edge" in n for n in res["catatan"]) and "placeholder" in res["peringatan"]
+    assert any("memakan banyak edge" in n for n in res["catatan"])
+    # Peringatan harus jujur: fee resmi 0,20% (config 0,30% konservatif) dan minimum order resmi Rp10.000.
+    assert "0,20%" in res["peringatan"] and "Rp10.000" in res["peringatan"]
+    assert "BELUM diverifikasi" in res["peringatan"]
 
 
 def test_check_modal_warns_when_sizes_fall_below_min_order():

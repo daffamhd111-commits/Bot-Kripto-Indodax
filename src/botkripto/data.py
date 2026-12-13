@@ -25,7 +25,7 @@ _TRANSIENT_NAMES = {"NetworkError", "RequestTimeout", "ConnectTimeout", "Connect
                     "RateLimitExceeded", "DDoSProtection",
                     "ExchangeNotAvailable", "OnMaintenance"}
 _CONNECTION_TIMEOUT_NAMES = {"ConnectTimeout", "ConnectTimeoutError", "NetworkError", "RequestTimeout"}
-_PAPER_HISTORY_MAX_PAGES = 4
+_HISTORY_MAX_PAGES = 4             # paginasi riwayat berlaku untuk semua mode (select/paper/live)
 _CANDLE_CLOSE_GRACE_SECONDS = 60   # beri waktu bursa menerbitkan candle 1 jam yang baru saja tutup
 # Backoff eksponensial: faktor perkalian jeda setelah setiap kegagalan transient berturut-turut.
 _BACKOFF_MULTIPLIER = 2.0
@@ -78,13 +78,14 @@ class IndodaxMarket:
         tm = cfg.get("trading_market", {})
         self._candle_ttl = float(tm.get("candle_cache_seconds", 180))
         self._request_interval_ms = int(tm.get("request_interval_ms", 0) or 0)
+        self._owns_exchange = exchange is None
+        self._last_request_at = 0.0
         if exchange is None:
             import ccxt
-            options = {"enableRateLimit": True}
-            if self._request_interval_ms > 0:
-                # ccxt bawaan Indodax 50 ms; endpoint history_v2 bisa menolak burst. Nilai ini placeholder.
-                options["rateLimit"] = self._request_interval_ms
-            exchange = ccxt.indodax(options)
+            # Pacing diatur sendiri oleh _fetch_public. Rate limiter ccxt dimatikan karena
+            # ccxt membebankan history_v2 = 5 unit, sehingga rateLimit 350 ms menjadi ~1,75 s
+            # per permintaan dan siklus pemindaian melewati loop_seconds.
+            exchange = ccxt.indodax({"enableRateLimit": False})
         self.ex = exchange
         self._candle_cache = {}
         self._cooldowns = {"no_data": float(tm.get("no_data_cooldown_seconds", 3600)),
@@ -146,9 +147,23 @@ class IndodaxMarket:
         if pair in self._fail_until:
             del self._fail_until[pair]
 
+    def _pace(self) -> None:
+        """Jeda antar-request publik sesuai `trading_market.request_interval_ms`.
+
+        Hanya berlaku untuk bursa yang dibuat sendiri (bukan bursa tiruan di uji).
+        Dengan 350 ms, laju maksimum ~171 permintaan/menit, di bawah batas resmi 180/menit.
+        """
+        if not self._owns_exchange or self._request_interval_ms <= 0:
+            return
+        wait = self._request_interval_ms / 1000.0 - (time.monotonic() - self._last_request_at)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request_at = time.monotonic()
+
     def _fetch_public(self, method, *args, **kwargs):
         """Retry satu kali hanya untuk timeout koneksi pada mode paper; bukan untuk rate limit."""
         for attempt in range(2):
+            self._pace()
             try:
                 return method(*args, **kwargs)
             except Exception as exc:
@@ -163,13 +178,17 @@ class IndodaxMarket:
 
     def _fetch_ohlcv_history(self, pair: str, bars_1h: int) -> list:
         rows = self._fetch_public(self.ex.fetch_ohlcv, pair, "1h", limit=bars_1h)
-        if not rows or self.cfg.get("mode") != "paper" or len(rows) >= bars_1h:
+        if not rows or len(rows) >= bars_1h:
             return rows
 
+        # Endpoint history_v2 memotong respons tunggal (~649 candle 1 jam saat diukur
+        # 2026-12-13). Paginasi WAJIB di semua mode: tanpa ini mode select/live hanya
+        # mendapat ~162 candle 4j, di bawah `min_candles`, sehingga tidak ada pair yang
+        # bisa dipindai sama sekali.
         oldest_needed_ms = int(time.time() * 1000) - (bars_1h + 1) * 3_600_000
         by_timestamp = {int(row[0]): row for row in rows}
         pages = 1
-        while len(by_timestamp) < bars_1h and pages < _PAPER_HISTORY_MAX_PAGES:
+        while len(by_timestamp) < bars_1h and pages < _HISTORY_MAX_PAGES:
             oldest_ms = min(by_timestamp)
             if oldest_ms <= oldest_needed_ms:
                 break

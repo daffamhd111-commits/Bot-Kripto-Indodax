@@ -1,0 +1,240 @@
+{
+  "ts": 1797145490,
+  "catatan": "BACA-SAJA; tanpa kunci API; bukan order live",
+  "hasil": [
+    {
+      "target": "tradingview_history_v2",
+      "n": 12,
+      "pause_ms": 0,
+      "ok": 12,
+      "http_429": 0,
+      "errors": [],
+      "latency_ms_median": 102.2,
+      "latency_ms_max": 289.1,
+      "rate_limit_headers": {},
+      "rows": [
+        {
+          "i": 0,
+          "status": 200,
+          "ms": 289.1,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 1,
+          "status": 200,
+          "ms": 100.5,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 2,
+          "status": 200,
+          "ms": 103.4,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 3,
+          "status": 200,
+          "ms": 107.8,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 4,
+          "status": 200,
+          "ms": 96.7,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 5,
+          "status": 200,
+          "ms": 102.1,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 6,
+          "status": 200,
+          "ms": 102.4,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 7,
+          "status": 200,
+          "ms": 104.0,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 8,
+          "status": 200,
+          "ms": 100.6,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 9,
+          "status": 200,
+          "ms": 88.5,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 10,
+          "status": 200,
+          "ms": 116.7,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 11,
+          "status": 200,
+          "ms": 65.4,
+          "headers": {},
+          "error": null
+        }
+      ]
+    },
+    {
+      "target": "tradingview_history_v2",
+      "n": 8,
+      "pause_ms": 250,
+      "ok": 8,
+      "http_429": 0,
+      "errors": [],
+      "latency_ms_median": 68.4,
+      "latency_ms_max": 250.6,
+      "rate_limit_headers": {},
+      "rows": [
+        {
+          "i": 0,
+          "status": 200,
+          "ms": 250.6,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 1,
+          "status": 200,
+          "ms": 149.6,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 2,
+          "status": 200,
+          "ms": 54.7,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 3,
+          "status": 200,
+          "ms": 56.6,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 4,
+          "status": 200,
+          "ms": 57.3,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 5,
+          "status": 200,
+          "ms": 159.3,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 6,
+          "status": 200,
+          "ms": 33.1,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 7,
+          "status": 200,
+          "ms": 79.6,
+          "headers": {},
+          "error": null
+        }
+      ]
+    },
+    {
+      "target": "public_tickers_v1",
+      "n": 3,
+      "pause_ms": 500,
+      "ok": 3,
+      "http_429": 0,
+      "errors": [],
+      "latency_ms_median": 120.4,
+      "latency_ms_max": 263.0,
+      "rate_limit_headers": {},
+      "rows": [
+        {
+          "i": 0,
+          "status": 200,
+          "ms": 263.0,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 1,
+          "status": 200,
+          "ms": 120.4,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 2,
+          "status": 200,
+          "ms": 108.0,
+          "headers": {},
+          "error": null
+        }
+      ]
+    },
+    {
+      "target": "tapi_v2_public_pairs",
+      "n": 3,
+      "pause_ms": 500,
+      "ok": 0,
+      "http_429": 0,
+      "errors": [],
+      "latency_ms_median": null,
+      "latency_ms_max": null,
+      "rate_limit_headers": {},
+      "rows": [
+        {
+          "i": 0,
+          "status": 400,
+          "ms": 310.7,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 1,
+          "status": 400,
+          "ms": 114.6,
+          "headers": {},
+          "error": null
+        },
+        {
+          "i": 2,
+          "status": 400,
+          "ms": 113.1,
+          "headers": {},
+          "error": null
+        }
+      ]
+    }
+  ]
+}

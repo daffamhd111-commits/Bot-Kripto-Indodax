@@ -70,9 +70,11 @@ Bot akan meminta pemilihan mode saat pertama kali dijalankan (mode default di `c
 | *(teks biasa)* | Tanya analisis kripto/pasar ke Parlemen AI (tidak pernah membuat order) |
 
 Saat pemindaian, data candle trading di-cache sampai candle 1 jam berikutnya (minimum
-`trading_market.candle_cache_seconds`) dan request publik diberi jeda `trading_market.request_interval_ms`.
-Ini mengurangi burst request yang dapat memicu `429`/`NetworkError`, tetapi bukan jaminan bebas gangguan;
-kegagalan snapshot pasar berulang tetap membuat bot `HALT` dengan detail error terakhir yang tersimpan.
+`trading_market.candle_cache_seconds`) dan request publik diberi jeda `trading_market.request_interval_ms`
+(350 ms ≈ 171 permintaan/menit, di bawah batas resmi 180/menit). Riwayat candle dipaginasi otomatis karena satu
+respons `history_v2` dipotong server di sekitar 649 candle 1 jam. Ini mengurangi burst request yang dapat memicu
+`429`/`NetworkError`, tetapi bukan jaminan bebas gangguan; kegagalan snapshot pasar berulang tetap membuat bot `HALT`
+dengan detail error terakhir yang tersimpan.
 
 Saat pemindaian, Telegram memberi ringkasan bila tidak ada kandidat dan melaporkan keputusan Parlemen untuk kandidat
 yang dibahas. Pesan BUY adalah rekomendasi/keputusan sidang, bukan bukti order; pesan status membedakan bila order paper
@@ -391,4 +393,26 @@ Bot mendeteksi celah pasar sebagai sinyal tambahan untuk strategi dan Parlemen:
 
 Arah opportunity: **gap_down_buy** (harga terbuka jauh di bawah, potensi mean reversion ke atas) atau **gap_up_sell** (harga terbuka jauh di atas, potensi ambil untung). Informasi gap dikirim ke Telegram dan disertakan pada setiap kandidat pemindaian. Deteksi ini **tidak mengubah pagu risiko**; hanya menandai pair layak diperhatikan.
 
-Semua nilai di `trading_market:` di `config/bot.yaml` adalah **PLACEHOLDER** — kalibrasi dari data Indodax nyata sebelum live.
+### Kalibrasi parameter pasar (2026-12-13)
+
+Nilai `trading_market:` yang menyangkut likuiditas, spread, pacing, gap, dan premium lokal sudah **dikalibrasi dari
+data publik Indodax nyata** (bukan lagi tebakan). Lihat `data/kalibrasi/laporan.json` dan `docs/indodax_v2_spec.md`
+bagian 4. Ulangi kapan saja:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\kalibrasi_indodax.py          # ticker, order book, candle 120 hari, premium
+.\.venv\Scripts\python.exe scripts\probe_rate_limit.py          # uji burst read-only + catat 429
+.\.venv\Scripts\python.exe scripts\uji_scan_nyata.py            # uji jalur scan nyata (tanpa order)
+.\.venv\Scripts\python.exe -m botkripto calibrate --no-save --csv data\kalibrasi\BTCIDR.csv data\kalibrasi\ETHIDR.csv
+.\.venv\Scripts\python.exe -m botkripto scan-report --csv data\kalibrasi\BTCIDR.csv data\kalibrasi\ETHIDR.csv
+```
+
+Hasil pokok: 377 pair IDR aktif; ambang volume Rp500 juta menyisakan 25 pair (spread median 0,28%, p95 1,16%);
+slippage order Rp50–200 ribu di pair teratas ~0%; rate limit resmi 180 permintaan/menit (V1) sehingga pacing 350 ms;
+`history_v2` memotong satu respons di ~649 candle 1 jam sehingga paginasi wajib di semua mode; fee taker resmi 0,20%
+(config tetap 0,30% agar pagar RR konservatif); minimum order resmi Rp10.000 (bot tetap Rp50.000).
+
+**Masih berstatus placeholder / belum terverifikasi:** `min_sample_trades`, `min_sample_risk_idr`, `corr_threshold`,
+`depth_multiple`, `time_stop_bars`, `event_blackout_hours`, tarif pajak penjualan, serta parameter strategi. Backtest
+120 hari hanya menghasilkan 6 trade — **terlalu kecil untuk menyimpulkan performa**; jalankan paper trading minimal
+30 trade sebelum menilai apa pun.

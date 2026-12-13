@@ -40,7 +40,7 @@ flowchart TD
 | Entry point | `__main__.py`, `cli.py`, `cli_tools.py` | Perintah CLI (`run`, `chat`, `backtest`, `calibrate`, `scan-report`, `report`, `ruin`, `stress`, `check-*`, `watchdog`, `reset-halt`, …). `check-indodax` menguji pembacaan saldo tanpa order (V1 melalui CCXT, V2 melalui TAPI v2). Tipis. |
 | Orkestrasi | `runner.py` | `Bot.step()` (satu putaran), `maybe_enter`, `exit_position`, `halt`, mesin v2 (`_step_v2`), niat order, bayangan, jurnal, heartbeat. Satu-satunya pemilik keputusan eksekusi. |
 | Konfigurasi | `config.py`, `config/bot.yaml` | Muat YAML + `.env` (tanpa menimpa env yang ada), `cost_fractions` (fee/pajak/slippage → biaya putaran), `apply_profile`. |
-| Data | `data.py`, `context.py` | `IndodaxMarket` (ticker, candle 1 jam → 4 jam/1 hari, order book, cache negatif; cache candle berlaku sampai candle 1 jam berikutnya bila data segar, minimum `candle_cache_seconds`; pacing request publik `request_interval_ms`; retry timeout dan pagination candle terbatas hanya di paper), konteks eksternal (RSS, Fear & Greed, BTC/USD). |
+| Data | `data.py`, `context.py` | `IndodaxMarket` (ticker, candle 1 jam → 4 jam/1 hari, order book, cache negatif; cache candle berlaku sampai candle 1 jam berikutnya bila data segar, minimum `candle_cache_seconds`; pacing request publik sendiri `request_interval_ms` karena rate limiter ccxt membebankan `history_v2` 5 unit; retry timeout hanya di paper; paginasi candle di semua mode), konteks eksternal (RSS, Fear & Greed, BTC/USD). |
 | Fitur & sinyal | `features.py`, `strategies/core.py`, `signals.py` | Fitur deterministik; 5 strategi ber-target; `signals.py` = strategi lama (hanya `entry_engine: legacy`). |
 | Seleksi | `scanner.py` | Filter berurutan (likuiditas → anomali → rezim → strategi → RR → ekspektasi) dan peringkat; mencatat alasan penolakan. |
 | Pagar & risiko | `guard.py`, `risk.py`, `position_manager.py` | Pemeriksaan murni yang menolak dengan alasan; `RiskManager.size_entry` membagi anggaran gap ke slot posisi tersisa; keputusan posisi (`decide`). |
@@ -154,7 +154,7 @@ deterministik; uji v2 mengaktifkannya sendiri.
 5. **Cache negatif + isolasi per pair**: pair jarang diperdagangkan adalah kondisi normal bursa, bukan error.
 6. **`kv`/`decisions` untuk data baru**: tanpa migrasi skema.
 7. **Ketahanan data paper**: retry timeout koneksi sekali dan pengambilan candle lama berhalaman dibatasi; error rate-limit tidak diulang. Perilaku endpoint Indodax asli belum diverifikasi.
-8. **Cache candle per batas jam + pacing request publik**: request candle tidak diulang tiap putaran selama candle 1 jam belum berganti; jeda request `request_interval_ms` mengurangi burst. Ini bukan jaminan bebas `429`/`NetworkError`.
+8. **Cache candle per batas jam + pacing request publik**: request candle tidak diulang tiap putaran selama candle 1 jam belum berganti; jeda request `request_interval_ms` (350 ms ≈ 171/menit, batas resmi V1 180/menit) mengurangi burst. Ini bukan jaminan bebas `429`/`NetworkError`. Paginasi `history_v2` wajib karena satu respons dipotong di ~649 candle 1 jam.
 9. **Soft halt + auto-recovery**: gagal snapshot berturut-turut tidak langsung HALT permanen. Masuk soft halt (entri OFF), coba ulang otomatis setiap `soft_halt_retry_minutes`. Bila retries habis, baru HALT permanen. Pulih otomatis saat data berhasil kembali.
 10. **Exponential backoff per pair**: jeda antar-coba pada pair yang sama diperpanjang eksponensial (`base × 2^(n-1)`, capped) untuk transient error.
 11. **Deteksi celah (gap/inefficiency)**: price gap, volume spike, dan regime volatil terdeteksi sebagai opportunity tambahan, tidak mengubah pagu risiko. Hanya tanda untuk strategi/Parlemen.
@@ -175,7 +175,8 @@ deterministik; uji v2 mengaktifkannya sendiri.
 | Bayangan A/B + laporan + gerbang live (`report`, `check-live`) | **Terpasang & teruji** |
 | Parlemen `shadow` dan `lead` (usulan, niat ber-TTL, tinjauan posisi), kuorum dinamis | **Terpasang & teruji dengan klien AI tiruan**; belum diuji ke provider nyata |
 | Kill switch, heartbeat, `watchdog`, skrip PowerShell | **Terpasang & teruji** |
-| Cache candle sampai batas jam + pacing request publik | **Terpasang & teruji dengan bursa tiruan**; perilaku rate limit Indodax asli belum diverifikasi |
+| Cache candle sampai batas jam + pacing request publik | **Terpasang & teruji**; pacing 350 ms mengikuti batas resmi 180/menit, burst pendek diuji 2026-12-13 tanpa `429` (bukan jaminan bebas rate limit) |
+| Paginasi riwayat candle di semua mode | **Terpasang & teruji**; wajib karena respons `history_v2` dipotong ~649 candle 1 jam (diukur 2026-12-13) |
 | Soft halt + auto-recovery, exponential backoff per pair | **Terpasang & teruji dengan fake exchange**; auto-recovery belum diuji pada jaringan nyata |
 | Deteksi celah (gap/volume/volatil regime) | **Terpasang & teruji**; penanda opportunity, tidak mengubah pagu risiko |
 | Detail error snapshot tersimpan + reset HALT via Telegram dua langkah | **Terpasang & teruji dengan notifier tiruan**; reset tetap membutuhkan pemeriksaan order/saldo manual |

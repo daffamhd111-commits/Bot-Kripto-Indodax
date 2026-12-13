@@ -50,8 +50,22 @@ Dokumen ini mengunci fakta teknis dari repositori resmi [`btcid/indodax-official
 
 - Sumber ticker dan candle bot saat ini adalah ccxt (`fetch_tickers`, `fetch_ohlcv` → endpoint publik
   `https://indodax.com/tradingview/history_v2`), bukan TAPI v2 privat di atas.
-- ccxt melaporkan `rateLimit` Indodax 50 ms. Status: **Pihak ketiga** (metadata ccxt), bukan angka resmi
-  Indodax; perilaku endpoint sebenarnya belum diverifikasi.
-- Untuk mengurangi burst, `config/bot.yaml` memakai `trading_market.request_interval_ms` (PLACEHOLDER 250 ms)
-  dan cache candle sampai candle 1 jam berikutnya. Bila log masih menunjukkan `429`/`NetworkError`, naikkan
-  nilainya. Ini bukan jaminan bebas rate limit.
+- **Rate limit resmi** (tertulis di repositori resmi):
+  - `Public-RestAPI.md`: *"Public API rate limited to 180request/minute"* → minimal **333 ms** antar-request.
+  - `INDODAX-TradeAPI-2-Public.md`: *"Public API requests are limited to 300 requests per minute"* → minimal **200 ms**.
+  - ccxt melaporkan `rateLimit` Indodax 50 ms (metadata ccxt, **Pihak ketiga**). Nilai itu **melampaui** batas resmi,
+    jadi bot tidak memakainya.
+- `config/bot.yaml` memakai `trading_market.request_interval_ms: 350` (~171 permintaan/menit) agar berada di bawah
+  batas resmi 180/menit dengan margin. Naikkan bila log masih menunjukkan `429`/`NetworkError`.
+- **Uji burst 2026-12-13** (BACA-SAJA, `scripts/probe_rate_limit.py`): 12 permintaan berurutan tanpa jeda ke
+  `history_v2` semuanya `200` (median ~102 ms), tanpa header rate limit dan tanpa `429`; 8 permintaan dengan jeda
+  250 ms juga semuanya `200`. Artinya server tidak menolak burst pendek, tetapi batas 180/menit tetap mengikat dan
+  tidak boleh dilampaui secara berkelanjutan. Uji ini **tidak** membuktikan batas tersebut tidak akan pernah kena.
+- **Batas riwayat per respons** (diukur 2026-12-13): satu permintaan `history_v2` dengan rentang 62 hari tetap
+  mengembalikan **649 candle 1 jam** (≈27 hari). Karena itu `IndodaxMarket._fetch_ohlcv_history` **wajib paginasi**
+  (`params.until`) di semua mode; tanpa paginasi hanya ada ~162 candle 4 jam, di bawah `min_candles: 202`, sehingga
+  tidak ada pair yang bisa dipindai. Status fakta: **Belum diverifikasi** di dokumen resmi (hasil pengukuran langsung).
+- Field ticker yang dipakai filter bot diverifikasi ada di respons ccxt: `quoteVolume` (IDR 24 jam), `bid`, `ask`,
+  `last`. Contoh 2026-12-13: BTC/IDR `quoteVolume` ≈ Rp15,97 miliar.
+- Hasil kalibrasi lengkap ada di `data/kalibrasi/laporan.json` (dibuat oleh `scripts/kalibrasi_indodax.py`).
+

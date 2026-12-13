@@ -190,7 +190,7 @@ def test_paper_does_not_retry_rate_limit_errors():
     assert ex.calls["BTC/IDR"] == 1
 
 
-def test_paper_candle_fetch_paginates_older_history_when_first_page_is_short():
+def test_candle_fetch_paginates_older_history_when_first_page_is_short():
     c = cfg()
     c["mode"] = "paper"
     ex = PagedEx({"BTC/IDR": rows(1500)}, page_size=648)
@@ -202,17 +202,33 @@ def test_paper_candle_fetch_paginates_older_history_when_first_page_is_short():
     assert ex.calls["BTC/IDR"] == 3
 
 
-def test_live_mode_does_not_paginate_history_after_runtime_switch():
+@pytest.mark.parametrize("mode", ["select", "live", "chat"])
+def test_history_pagination_is_mode_independent(mode):
+    """Endpoint history_v2 memotong respons (~649 candle 1 jam). Tanpa paginasi,
+    mode select/live hanya dapat ~162 candle 4j (< min_candles) dan tidak pernah
+    bisa memindai pair. Paginasi harus jalan di semua mode."""
     c = cfg()
-    c["mode"] = "paper"
+    c["mode"] = mode
     ex = PagedEx({"BTC/IDR": rows(1500)}, page_size=648)
     market = IndodaxMarket(c, exchange=ex)
-    c["mode"] = "live"
 
-    with pytest.raises(NoCandlesError):
-        market.candles("BTC/IDR")
+    candles = market.candles("BTC/IDR")
 
-    assert ex.calls["BTC/IDR"] == 1
+    assert len(candles) >= c["trading_market"]["min_candles"]
+    assert ex.calls["BTC/IDR"] == 3
+
+
+def test_mode_switch_keeps_pagination_available():
+    c = cfg()
+    c["mode"] = "select"
+    ex = PagedEx({"BTC/IDR": rows(1500)}, page_size=648)
+    market = IndodaxMarket(c, exchange=ex)
+
+    c["mode"] = "live"          # pergantian mode saat runtime tidak boleh mematikan paginasi
+    candles = market.candles("BTC/IDR")
+
+    assert len(candles) >= c["trading_market"]["min_candles"]
+    assert ex.calls["BTC/IDR"] == 3
 
 
 def test_dirty_candles_are_cleaned_not_fatal():
@@ -235,6 +251,45 @@ def test_frames_return_all_timeframes_from_single_fetch():
     m = IndodaxMarket(cfg(), exchange=ex)
     f = m.frames("BTC/IDR")
     assert set(f) == {"1h", "main", "1d"} and len(f["1h"]) > len(f["main"]) > len(f["1d"]) and ex.calls["BTC/IDR"] == 1
+
+
+def test_request_pacing_uses_config_interval_and_disables_ccxt_limiter(monkeypatch):
+    """Pacing milik sendiri: 350 ms antar-request = ~171/menit (batas resmi 180/menit).
+
+    Rate limiter ccxt dimatikan karena ccxt membebankan history_v2 = 5 unit,
+    sehingga rateLimit 350 ms menjadi ~1,75 s per permintaan.
+    """
+    c = cfg()
+    c["trading_market"]["request_interval_ms"] = 350
+    fake = Ex({"BTC/IDR": rows(10)})
+    opts = {}
+
+    def fake_indodax(options=None):
+        opts.update(options or {})
+        return fake
+
+    monkeypatch.setattr("ccxt.indodax", fake_indodax)
+    sleeps = []
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr("botkripto.data.time.monotonic", lambda: 100.0)
+
+    m = IndodaxMarket(c)                     # exchange=None -> bot membuat bursa sendiri
+    m.tickers()
+    m.tickers()
+
+    assert opts.get("enableRateLimit") is False
+    assert sleeps == [0.35]
+
+
+def test_injected_exchange_is_not_paced(monkeypatch):
+    """Bursa tiruan (uji) tidak boleh memperlambat test suite."""
+    c = cfg()
+    c["trading_market"]["request_interval_ms"] = 350
+    m = IndodaxMarket(c, exchange=Ex({"BTC/IDR": rows(10)}))
+    sleeps = []
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda s: sleeps.append(s))
+    m.tickers()
+    assert sleeps == []
 
 
 def test_candle_cache_holds_until_next_hourly_close(monkeypatch):

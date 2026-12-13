@@ -7,25 +7,29 @@ trading_market:
   scan_all_idr_pairs: true
   candle_pairs_per_cycle: 25    # round-robin seluruh pair IDR, bukan request candle untuk semua pair tiap menit
   # Saring pair tidak layak SEBELUM mengambil candle (hemat API; pair jarang diperdagangkan sering tanpa data).
-  min_quote_volume_idr: 500000000   # PLACEHOLDER: volume 24 jam minimum; kalibrasi dari data Indodax nyata
-  max_spread_pct: 1.0               # PLACEHOLDER: spread maksimum dari ticker (bid/ask)
+  # Kalibrasi 2026-12-13 (data/kalibrasi/laporan.json): 377 pair IDR aktif; ambang 500 juta menyisakan 25 pair
+  # dengan spread median 0,28% dan p95 1,16%. Ambang 250 juta menyisakan 37 pair tetapi spread p95 1,91%.
+  min_quote_volume_idr: 500000000   # volume 24 jam minimum (kalibrasi data Indodax nyata)
+  max_spread_pct: 1.0               # spread maksimum dari ticker (kalibrasi: p90 0,69% pada pair >= 500 juta)
   min_candles: 202                  # = strategy.regime + 2; kurang dari ini pair dilewati (bukan error)
   candle_cache_seconds: 180         # TTL minimum; cache candle 1 jam diperpanjang otomatis sampai candle berikutnya bila data segar
-  request_interval_ms: 250          # PLACEHOLDER: jeda antar-request publik Indodax (ccxt bawaan 50 ms); naikkan bila 429/NetworkError
+  # Rate limit publik resmi (Public-RestAPI.md): 180 permintaan/menit = 333 ms. 350 ms = ~171/menit, ada margin.
+  # history_v2 memotong satu respons di ~649 candle 1 jam (diukur 2026-12-13); paginasi menutup sisanya.
+  request_interval_ms: 350
   no_data_cooldown_seconds: 3600    # pair tanpa candle dicoba lagi setelah jeda ini (cache negatif)
   transient_cooldown_seconds: 120   # gangguan jaringan / rate limit
   error_cooldown_seconds: 600
   report_cooldown_seconds: 3600     # ringkasan masalah data ke Telegram maksimal 1x per jam
   # --- Deteksi opportunity di celah (gap/inefficiency) untuk pasar volatil
-  gap_min_pct: 1.5                  # gap harga minimum (open vs prev close) untuk ditandai opportunity
+  gap_min_pct: 1.5                  # lantai gap; syarat sebenarnya = gap >= 2 x ATR (kalibrasi: BTC/ETH 4j jarang >0,5%)
   gap_volatility_multiplier: 2.0    # gap harus >= 2 x ATR rata-rata untuk dianggap signifikan
-  volume_spike_multiplier: 2.0      # volume harus >= 2 x rata-rata untuk dianggap spike
-  spread_anomaly_max_pct: 3.0       # spread maksimal normal di luar ini = anomaly (hindari entri)
-  volatility_regime_min_atr_pct: 0.5   # ATR minimal (%) untuk regime volatil (aktifkan gap hunting)
+  volume_spike_multiplier: 2.0      # volume >= 2 x rata-rata; kira-kira persentil ke-90 rasio volume 4j
+  spread_anomaly_max_pct: 3.0       # spread maksimal normal di luar ini = anomaly (pair likuid p99 ~1,9%)
+  volatility_regime_min_atr_pct: 0.5   # ATR minimal (%) untuk regime volatil (BTC p5 = 0,56%)
   volatility_regime_max_atr_pct: 8.0   # ATR maksimal (%) di luar ini = terlalu kasar, skip entri
   # Sinyal khas pasar lokal Indodax
-  local_premium_max_pct: 2.0           # selisih harga IDR vs global (USD x kurs) maksimal normal; di luar ini = waspada
-  local_premium_block_pct: 5.0         # selisih melebihi ini = blokir entri baru (likuiditas/sentimen lokal anomali)
+  local_premium_max_pct: 2.0           # selisih IDR vs global: 120 hari, BTC p99 1,07%/maks 2,26%; ETH p99 2,68%/maks 6,52%
+  local_premium_block_pct: 5.0         # selisih melebihi ini = blokir entri baru (BTC tidak pernah, ETH 0,14% jam)
   btc_regime_ma_fast: 20               # MA cepat untuk rezim BTC (candle 1j)
   btc_regime_ma_slow: 50               # MA lambat untuk rezim BTC (candle 1j)
   btc_downtrend_block_entry: true      # blokir entri baru bila BTC dalam downtrend (MA cepat < MA lambat)
@@ -71,7 +75,7 @@ risk:
   max_daily_loss_idr: 20000
   max_open_positions: 3        # batas simultan yang disetujui pemilik; risk per trade dan pagu agregat tetap berlaku
   max_exposure_pct: 0.5          # maks 50% modal sedang terpakai
-  min_order_idr: 50000           # PLACEHOLDER: cek minimum order resmi Indodax
+  min_order_idr: 50000           # resmi Indodax 2026-12-13: Rp10.000 (trade_min_base_currency); bot sengaja 5x lebih tinggi
   max_price_deviation_pct: 2.0
   max_data_age_hours: 8
   max_consecutive_errors: 3
@@ -92,7 +96,8 @@ risk:
   entry_band_above_pct: 0.3      # ... dan maks 0,3% di atas acuan (tidak mengejar harga)
   order_ttl_max_min: 60
   depth_multiple: 10             # placeholder: kedalaman order book >= 10x ukuran order (masuk dan keluar)
-  gap_tolerance_pct: 20          # PLACEHOLDER: ukuran dibatasi agar gap turun sebesar ini MELEWATI stop tetap < hard stop
+  gap_tolerance_pct: 20          # batas ukuran bila harga gap turun 20%; makin besar = posisi makin kecil.
+                                 # Kalibrasi: gap 4j terbesar teramati 17,7% (PIEVERSE), BTC/ETH < 0,7%.
   pump_block_score: 5            # skor anomali pompa (data pasar) >= ini memblokir entri baru
   pump_spread_pct: 1.0
   tp_fraction: 0.5               # bagian posisi dijual di target_1 (ambil untung bertahap)
@@ -105,11 +110,13 @@ risk:
   time_stop_bars: 12             # placeholder
   event_blackout_hours: 6        # placeholder
 
-fees:                            # PLACEHOLDER konservatif: ganti dengan angka resmi Indodax
+fees:                            # Resmi 2026-12-13 (api /pairs): taker 0,20%, maker 0,10%. Nilai di bawah sengaja
+                                 # lebih konservatif (fee 0,30%) agar pagar RR tidak longgar. Pajak belum diverifikasi
+                                 # ulang terhadap aturan terbaru; jangan diturunkan tanpa bukti resmi.
   fee_per_side_pct: 0.30
   cfx_per_side_pct: 0.02
   tax_sell_pct: 0.21
-  slippage_pct: 0.10
+  slippage_pct: 0.10             # kalibrasi order book: slippage Rp50-200 ribu di pair teratas ~0% (p95 < 0,01%)
 
 strategy:
   fast: 20

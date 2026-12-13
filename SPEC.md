@@ -171,9 +171,10 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | OP-6 | `check-indodax` menguji baca saldo tanpa membuat order: V1 melalui `fetch_balance` CCXT dan V2 melalui TAPI v2. Diagnosa V1 tidak membuktikan izin Spot Trading. Data ticker/candle publik tidak membutuhkan autentikasi pada adaptor pasar. |
 | OP-7 | Telegram merangkum pemindaian saat tidak ada kandidat, membedakan rekomendasi BUY/HOLD Parlemen dari order yang benar-benar dibuat, serta menyebut tidak ada order bila kandidat ditahan. |
 | OP-8 | Kegagalan polling Telegram memakai jeda ulang eksponensial hingga 60 detik; error polling berulang dicatat maksimal sekali per 60 detik. |
-| OP-9 | Candle publik di-cache sampai candle 1 jam berikutnya selama data segar (minimum `candle_cache_seconds`) dan request publik memakai jeda `request_interval_ms`; ini mengurangi burst, bukan jaminan bebas rate limit. Kegagalan snapshot berulang tetap HALT. |
+| OP-9 | Candle publik di-cache sampai candle 1 jam berikutnya selama data segar (minimum `candle_cache_seconds`) dan request publik memakai jeda `request_interval_ms` (350 ms ≈ 171/menit, di bawah batas resmi 180/menit V1); ini mengurangi burst, bukan jaminan bebas rate limit. Kegagalan snapshot berulang tetap HALT. |
 | OP-9a | Soft halt + auto-recovery: gagal snapshot berulang → soft halt (entri OFF) + coba ulang otomatis; baru HALT permanen bila retries habis. Pulih otomatis saat data berhasil kembali. |
 | OP-9b | Exponential backoff per pair pada transient error; deteksi celah (gap/volume/volatil) sebagai penanda opportunity tanpa mengubah pagu risiko. |
+| OP-9c | Riwayat candle dipaginasi di **semua mode** (`select`/`paper`/`live`). Satu respons `history_v2` dipotong server di ~649 candle 1 jam; tanpa paginasi hanya ada ~162 candle 4 jam (< `min_candles`) sehingga tidak ada pair yang bisa dipindai. Pacing request diatur `IndodaxMarket._pace`, bukan rate limiter ccxt (ccxt membebankan endpoint ini 5 unit). |
 
 ## 14. Evaluasi dan rollout (EV)
 

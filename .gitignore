@@ -4,6 +4,7 @@ venv/
 *.egg-info/
 data/*.db
 data/*.csv
+data/kalibrasi/*.csv
 data/KILL
 __pycache__/
 *.pyc
