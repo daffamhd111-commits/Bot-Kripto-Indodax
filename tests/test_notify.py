@@ -75,3 +75,27 @@ def test_group_messages_are_rejected_without_user_allowlist(monkeypatch):
     )
 
     assert Notifier().poll_messages() == []
+
+
+def test_telegram_poll_connection_errors_are_throttled_and_marked(monkeypatch, capsys):
+    import requests
+
+    configure_telegram(monkeypatch, 42)
+
+    def fail(*args, **kwargs):
+        raise requests.ConnectionError("network unavailable")
+
+    monkeypatch.setattr("botkripto.notify.requests.get", fail)
+    notifier = Notifier()
+
+    assert notifier.poll_messages() == []
+    assert notifier._poll_failed
+    notifier.poll_messages()
+
+    assert capsys.readouterr().out.count("mengambil pesan gagal") == 1
+
+
+def test_telegram_poll_retry_delay_grows_and_is_capped():
+    delay = Notifier._poll_retry_delay
+
+    assert [delay(failures) for failures in (1, 2, 6, 8)] == [2.0, 4.0, 60.0, 60.0]

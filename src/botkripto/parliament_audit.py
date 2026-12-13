@@ -37,8 +37,10 @@ def simulate(df: pd.DataFrame, after_ts: float, stop: float, target: float, entr
     return {"result": "horizon", "hyp_pnl_pct": round(ret * 100, 3), "veto_correct": ret <= 0}
 
 
-def evaluate_pending(store, market, cfg: dict, now: float | None = None, max_per_call: int = 2) -> int:
-    """Nilai veto yang horizon-nya sudah lewat. Dibatasi agar tidak membebani API; aman dari kegagalan."""
+def evaluate_pending(store, market, cfg: dict, now: float | None = None, max_per_call: int = 2,
+                     parliament=None) -> int:
+    """Nilai veto yang horizon-nya sudah lewat. Dibatasi agar tidak membebani API; aman dari kegagalan.
+    Jika parliament diberikan, bobot fraksi diperbarui berdasarkan hasil evaluasi (skor Brier)."""
     now = now or time.time()
     acfg = cfg.get("parliament", {})
     horizon = float(acfg.get("audit_horizon_hours", 48))
@@ -57,6 +59,9 @@ def evaluate_pending(store, market, cfg: dict, now: float | None = None, max_per
         if outcome is None:
             continue
         store.log(pair, "veto_outcome", {"ref": audit_id, "pair": pair, **outcome})
+        # Perbarui bobot fraksi berdasarkan hasil nyata (skor Brier)
+        if parliament is not None and hasattr(parliament, "update_faction_weights_from_outcome"):
+            parliament.update_faction_weights_from_outcome(pair, outcome.get("veto_correct", False))
         count += 1
     return count
 

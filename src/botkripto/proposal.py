@@ -113,6 +113,15 @@ def merge(proposals: list) -> tuple[Proposal, str]:
     ), "digabung: harga terendah, pengali/target/ttl terkecil"
 
 
+def merge_fields(seats: list[dict]) -> dict:
+    """Gabungkan usulan numerik dari kursi yang menyetujui BUY: harga_limit = terendah; ttl_menit, target_1 = terkecil.
+    Kursi yang tidak mengisi sebuah field diabaikan untuk field itu (None bila tidak ada yang mengisi)."""
+    def lowest(key):
+        values = [float(s[key]) for s in seats if s.get(key)]
+        return min(values) if values else None
+    return {"harga_limit": lowest("harga_limit"), "ttl_menit": lowest("ttl_menit"), "target_1": lowest("target_1")}
+
+
 # ----------------------------------------------------------------------------- tinjauan posisi terbuka
 def parse_review(text) -> Review:
     data = _load(text, "aksi_posisi")

@@ -1,5 +1,5 @@
 from botkripto import context
-from botkripto.data import IndodaxMarket
+from botkripto.data import IndodaxMarket, download
 from helpers import cfg
 
 
@@ -76,6 +76,25 @@ def test_coingecko_coin_lookup_returns_explicit_idr_quote(monkeypatch):
     assert result["matches"][0]["change_24h_pct_idr"] == 3.2
 
 
+def test_indodax_market_applies_configurable_request_pacing(monkeypatch):
+    captured = {}
+
+    class Dummy:
+        pass
+
+    def fake_indodax(options):
+        captured.update(options)
+        return Dummy()
+
+    monkeypatch.setattr("ccxt.indodax", fake_indodax)
+    c = cfg()
+    c["trading_market"] = {"request_interval_ms": 250}
+
+    IndodaxMarket(c)
+
+    assert captured == {"enableRateLimit": True, "rateLimit": 250}
+
+
 def test_indodax_market_candles_caches_within_ttl():
     class CandleExchange:
         def __init__(self):
@@ -100,3 +119,33 @@ def test_indodax_market_candles_caches_within_ttl():
 
     assert ex.calls == 1
     assert len(first) == len(second) == 2
+
+
+def test_download_stops_before_requesting_a_future_candle(monkeypatch):
+    hour_ms = 3_600_000
+    now_ms = 1_700_000_000_000
+    current_hour = now_ms // hour_ms * hour_ms
+
+    class CandleExchange:
+        rateLimit = 0
+
+        def __init__(self):
+            self.since_values = []
+
+        def fetch_ohlcv(self, pair, timeframe, since=None, limit=None):
+            self.since_values.append(since)
+            if len(self.since_values) > 1:
+                raise AssertionError("download mengirim permintaan candle masa depan")
+            return [
+                [current_hour - hour_ms, 100, 110, 90, 105, 10],
+                [current_hour, 105, 115, 100, 110, 12],
+            ]
+
+    monkeypatch.setattr("botkripto.data.time.time", lambda: now_ms / 1000)
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda _: None)
+    exchange = CandleExchange()
+
+    result = download(exchange, "BTC/IDR", current_hour - 2 * hour_ms)
+
+    assert len(result) == 2
+    assert exchange.since_values == [current_hour - 2 * hour_ms]

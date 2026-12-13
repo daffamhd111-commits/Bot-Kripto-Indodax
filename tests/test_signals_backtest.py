@@ -45,6 +45,13 @@ def test_backtest_runs_and_respects_cap_across_seeds():
             assert res["pnl_idr"] >= -c["risk"]["max_total_loss_idr"], (seed, drift, res)
 
 
+def test_backtest_v2_uses_v2_simulator_and_labels_assumptions():
+    c = cfg()
+    c["entry_engine"] = "v2"
+    result = backtest.run(synth(900, seed=21, drift=0.001), c)
+    assert result["simulasi"].startswith("v2;") and result["bars"] > 0
+
+
 def test_backtest_crash_halts():
     c = cfg()
     df = synth(900, seed=2, drift=0.004, vol=0.004).copy()

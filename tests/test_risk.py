@@ -1,3 +1,4 @@
+from botkripto import guard
 from botkripto.risk import RiskManager
 from botkripto.signals import Signal
 from botkripto.store import Store, Position
@@ -53,7 +54,7 @@ def test_rejections():
     args = dict(capital_idr_free=r.free_cash(), n_open=0, unrealized=0.0, day="d", ticker_price=1_000_000_000,
                 data_age_hours=0.1)
     assert not r.size_entry(sig(), **args, hard_flags=["hack"]).approved
-    assert not r.size_entry(sig(), **{**args, "n_open": 1}).approved
+    assert not r.size_entry(sig(), **{**args, "n_open": 3}).approved
     assert not r.size_entry(sig(), **{**args, "data_age_hours": 99}).approved
     assert not r.size_entry(sig(), **{**args, "ticker_price": 1_050_000_000}).approved
     assert not r.size_entry(sig(atr_pct=0.001), **args).approved       # gerak terlalu kecil vs biaya
@@ -61,6 +62,40 @@ def test_rejections():
     assert not r.size_entry(Signal("hold"), **args).approved
     s.halt("tes")
     assert not r.size_entry(sig(), **args).approved
+
+
+def test_conservative_profile_allows_three_positions_and_blocks_fourth():
+    c, s, r = mk()
+    guard.apply_profile(c)
+    args = dict(capital_idr_free=r.free_cash(), unrealized=0.0, day="d", ticker_price=1_000_000_000,
+                data_age_hours=0.1)
+
+    assert c["risk"]["max_open_positions"] == 3
+    for i in range(3):
+        decision = r.size_entry(sig(), capital_idr_free=r.free_cash(), n_open=len(s.positions()),
+                                unrealized=0.0, day="d", ticker_price=1_000_000_000, data_age_hours=0.1)
+        assert decision.approved
+        s.open_position(Position(f"P{i}/IDR", decision.idr_amount / 100.0, 100.0, 97.0, decision.idr_amount, 0))
+        total_exposure = sum(p.cost_idr for p in s.positions())
+        worst_gap_loss = total_exposure * (
+            c["risk"]["gap_tolerance_pct"] / 100 + r.cost["roundtrip"]
+        )
+        assert worst_gap_loss <= r.hard_limit_idr() + 1e-6
+
+    blocked = r.size_entry(sig(), n_open=3, **args)
+    assert not blocked.approved and blocked.reason == "batas posisi terbuka"
+
+
+def test_stress_fills_three_positions_with_gap_loss_within_hard_limit():
+    from botkripto import stress
+
+    c, _, r = mk()
+    guard.apply_profile(c)
+    result = stress.run(c)
+    gap_case = next(row for row in result["skenario"] if row["skenario"] == "gap -20% melewati stop")
+
+    assert result["posisi"] == 3
+    assert gap_case["lolos"] and gap_case["rugi_idr"] <= r.hard_limit_idr()
 
 
 def test_pause_and_disabled():

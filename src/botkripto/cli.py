@@ -14,7 +14,7 @@ def build_live_broker(cfg):
     raise RuntimeError(f"indodax.api_version tidak dikenal: {ver!r} (harus v1 atau v2)")
 
 
-def build_bot(cfg, live: bool, allow_telegram_live=False):
+def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mode_selection_pending=False):
     from .store import Store
     from .data import IndodaxMarket
     from .broker import PaperBroker
@@ -29,6 +29,8 @@ def build_bot(cfg, live: bool, allow_telegram_live=False):
     return Bot(cfg, store, IndodaxMarket(cfg), broker, RiskManager(cfg, store), Analyst(cfg), Notifier(),
                lambda: gather(cfg), live_broker_factory=lambda: build_live_broker(cfg),
                allow_telegram_live=allow_telegram_live,
+               i_understand=i_understand,
+               mode_selection_pending=mode_selection_pending,
                chat_market=IndodaxMarket(cfg), chat_ctx_fn=lambda: gather(cfg, ttl=ttl),
                chat_async=True, panel_async=True, paper_broker_factory=lambda: PaperBroker(cfg))
 
@@ -109,9 +111,34 @@ def _check_indodax(cfg, client=None) -> int:
     icfg = cfg.get("indodax") or {}
     ver = str(icfg.get("api_version") or "v1").strip().lower()
     print(f"== Diagnosa Indodax (api_version={ver}) ==")
-    if ver != "v2" and client is None:
-        print("[INFO] indodax.api_version masih 'v1'. Ubah ke 'v2' di config/bot.yaml untuk menguji TAPI v2.")
-        return 0
+    if ver == "v1":
+        if client is None:
+            key = os.environ.get("INDODAX_API_KEY") or ""
+            sec = os.environ.get("INDODAX_API_SECRET") or ""
+            if not key or not sec:
+                print("[GAGAL] INDODAX_API_KEY / INDODAX_API_SECRET belum tersedia untuk autentikasi baca-saja.")
+                return 1
+            import ccxt
+            client = ccxt.indodax({"apiKey": key, "secret": sec, "enableRateLimit": True})
+        try:
+            balance = client.fetch_balance()
+            idr = (balance.get("free") or {}).get("IDR")
+            if idr is None:
+                print("[GAGAL] API V1 merespons, tetapi saldo IDR bebas tidak tersedia.")
+                return 1
+            print("[OK   ] Autentikasi V1 dan pembacaan saldo berhasil (baca-saja; tidak menguji izin order).")
+            return 0
+        except Exception as exc:
+            detail = str(exc)
+            if "bad_sign" in detail.lower():
+                print("[GAGAL] Indodax menolak autentikasi (bad_sign). Periksa pasangan key/secret dan pastikan "
+                      "versi kunci cocok dengan indodax.api_version; jangan kirim kredensial ke chat.")
+            else:
+                print(f"[GAGAL] {security.redact_keys(detail)}")
+            return 1
+    if ver != "v2":
+        print(f"[GAGAL] api_version tidak dikenal: {ver!r} (harus v1 atau v2).")
+        return 1
     if client is None:
         base_url = (os.environ.get("INDODAX_V2_BASE_URL") or icfg.get("v2_base_url") or "").strip()
         sig_alg = (icfg.get("v2_signature") or "").strip()
@@ -161,7 +188,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="jalankan bot (default: paper + chat + kontrol mode via Telegram)")
     r.add_argument("--i-understand", action="store_true", help="wajib untuk mode live saat startup")
-    r.add_argument("--allow-telegram-live", action="store_true", help="(default aktif pada run) izinkan kontrol mode via Telegram")
+    r.add_argument("--allow-telegram-live", action="store_true", help="ikut konfigurasi, izinkan kontrol mode via Telegram")
     r.add_argument("--no-telegram-live", action="store_true", help="nonaktifkan peralihan mode live via Telegram")
     b = sub.add_parser("backtest", help="backtest dari CSV hasil download")
     b.add_argument("--csv", required=True)
@@ -175,6 +202,24 @@ def main(argv=None):
     c.add_argument("--sidang", action="store_true", help="jalankan 1 sidang parlemen nyata (data sintetis; memakai token)")
     c.add_argument("--matikan", default="", help="simulasi: anggap provider ini mati, mis. claude,kimi (hanya untuk --sidang)")
     c.add_argument("--strict", action="store_true", help="exit 1 bila ada provider yang gagal (default: 1 hanya bila semua gagal)")
+    k = sub.add_parser("calibrate", help="statistik per strategi (walk-forward, biaya penuh) dari CSV; disimpan untuk Kelly")
+    k.add_argument("--csv", nargs="+", required=True)
+    k.add_argument("--btc-csv", default=None, help="CSV BTC/IDR untuk kekuatan relatif (strategi rotasi)")
+    k.add_argument("--no-save", action="store_true")
+    sr = sub.add_parser("scan-report", help="apa yang diputuskan pemindai pada candle terakhir dari CSV, dan alasan penolakan")
+    sr.add_argument("--csv", nargs="+", required=True)
+    sub.add_parser("report", help="laporan A/B bayangan, jurnal per strategi, presisi veto, kelayakan parlemen untuk live")
+    sub.add_parser("ruin", help="simulasi risiko bangkrut dan profil yang disarankan")
+    st = sub.add_parser("stress", help="uji stres (gap, bursa mati, spread, kuorum mati) memakai sizing asli")
+    st.add_argument("--stop-pct", type=float, default=3.0)
+    st.add_argument("--all-profiles", action="store_true")
+    st.add_argument("--strict", action="store_true", help="exit 1 bila ada pelanggaran batas rugi absolut")
+    sub.add_parser("check-modal", help="apakah ukuran order cukup di atas minimum order dan RR tidak tergerus biaya")
+    w = sub.add_parser("watchdog", help="pengawas terpisah: peringatan Telegram bila detak bot berhenti")
+    w.add_argument("--max-age", type=float, default=300.0)
+    w.add_argument("--interval", type=float, default=30.0)
+    w.add_argument("--once", action="store_true")
+    sub.add_parser("check-live", help="gerbang kesiapan live (penasihat, lokal): bukti paper, profil, batas terkunci, stres")
     sub.add_parser("check-indodax", help="uji koneksi, jam, tanda tangan, dan izin Indodax V2 (baca-saja)")
     sub.add_parser("status", help="tampilkan status")
     z = sub.add_parser("reset-halt", help="hidupkan lagi setelah halt (tinjau manual dulu)")
@@ -197,6 +242,38 @@ def main(argv=None):
         df = download(ex, a.pair, int((time.time() - a.days * 86400) * 1000))
         df.to_csv(a.out)
         print(f"{len(df)} candle -> {a.out}")
+    elif a.cmd == "calibrate":
+        from . import cli_tools
+        print(json.dumps(cli_tools.calibrate(cfg, a.csv, a.btc_csv, not a.no_save), indent=2, ensure_ascii=False, default=str))
+    elif a.cmd == "scan-report":
+        from . import cli_tools
+        print(json.dumps(cli_tools.scan_report(cfg, a.csv), indent=2, ensure_ascii=False, default=str))
+    elif a.cmd == "report":
+        from . import cli_tools
+        print(json.dumps(cli_tools.report(cfg), indent=2, ensure_ascii=False, default=str))
+    elif a.cmd == "ruin":
+        from . import cli_tools
+        print(json.dumps(cli_tools.ruin_report(cfg), indent=2, ensure_ascii=False, default=str))
+    elif a.cmd == "stress":
+        from . import cli_tools, stress as stress_mod
+        print(cli_tools.stress_report(cfg, a.stop_pct / 100.0, a.all_profiles))
+        if a.strict and stress_mod.run(cfg, a.stop_pct / 100.0)["pelanggaran"]:
+            sys.exit(1)
+    elif a.cmd == "check-modal":
+        from . import cli_tools
+        print(cli_tools.modal_report(cfg))
+    elif a.cmd == "watchdog":
+        from . import cli_tools
+        sys.exit(cli_tools.watch(cfg, a.max_age, a.interval, a.once))
+    elif a.cmd == "check-live":
+        from . import live_gate
+        from .store import Store
+        rows = live_gate.evaluate(cfg, Store(cfg["paths"]["db"]))
+        for row in rows:
+            print(f"[{'LULUS' if row['lulus'] else 'GAGAL'}] {row['syarat']}")
+        ok = all(r["lulus"] for r in rows)
+        print("\nHasil: " + ("semua syarat bukti terpenuhi (BUKAN jaminan untung)." if ok else "belum siap live: lanjutkan paper trading."))
+        sys.exit(0 if ok else 1)
     elif a.cmd == "check-ai":
         sys.exit(_check_ai(cfg, a))
     elif a.cmd == "check-indodax":
@@ -207,6 +284,7 @@ def main(argv=None):
         from .parliament_audit import veto_report
         print(json.dumps({"halted": s.halted(), "realized": s.realized_total(),
                           "positions": [p.__dict__ for p in s.positions()],
+                          "last_market_error": s.get("last_market_error"),
                           "audit_veto_parlemen": veto_report(s)}, indent=2, default=str))
     elif a.cmd == "reset-halt":
         from .store import Store
@@ -217,11 +295,20 @@ def main(argv=None):
     elif a.cmd == "chat":
         build_chat(cfg).run_forever()
     elif a.cmd in ("run", None):
-        live = cfg["mode"] == "live"
+        cfg_mode = cfg.get("mode", "select")
+        live = cfg_mode == "live"
         if live and not getattr(a, "i_understand", False):
             sys.exit("Mode live: tambahkan --i-understand (rugi bisa terjadi; batas Rp50.000 adalah target desain, bukan jaminan).")
-        allow_telegram_live = not getattr(a, "no_telegram_live", False)
-        build_bot(cfg, live, allow_telegram_live=allow_telegram_live).run_forever()
+        allow_telegram_live = (bool((cfg.get("telegram") or {}).get("allow_live_switch", False))
+                               and bool(getattr(a, "allow_telegram_live", False))
+                               and not bool(getattr(a, "no_telegram_live", False)))
+        build_bot(
+            cfg,
+            live,
+            allow_telegram_live=allow_telegram_live,
+            i_understand=bool(getattr(a, "i_understand", False)),
+            mode_selection_pending=(cfg_mode == "select"),
+        ).run_forever()
 
 
 if __name__ == "__main__":

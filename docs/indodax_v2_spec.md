@@ -45,3 +45,13 @@ Dokumen ini mengunci fakta teknis dari repositori resmi [`btcid/indodax-official
 | 400 | `-2010` | Order rejected / insufficient balance / duplicate clientOrderId | `InsufficientBalanceError` atau `OrderRejectedError` |
 | 400 | `-1102`, `1109`, `-1111`, `-1121`, `-1130`, `-1016` | Parameter/precision/symbol/market invalid | `OrderRejectedError` |
 | 500 | `-1001` | Internal error | `NetworkError` / `IndodaxError` |
+
+## 4. Catatan data publik (bukan TAPI v2 privat)
+
+- Sumber ticker dan candle bot saat ini adalah ccxt (`fetch_tickers`, `fetch_ohlcv` → endpoint publik
+  `https://indodax.com/tradingview/history_v2`), bukan TAPI v2 privat di atas.
+- ccxt melaporkan `rateLimit` Indodax 50 ms. Status: **Pihak ketiga** (metadata ccxt), bukan angka resmi
+  Indodax; perilaku endpoint sebenarnya belum diverifikasi.
+- Untuk mengurangi burst, `config/bot.yaml` memakai `trading_market.request_interval_ms` (PLACEHOLDER 250 ms)
+  dan cache candle sampai candle 1 jam berikutnya. Bila log masih menunjukkan `429`/`NetworkError`, naikkan
+  nilainya. Ini bukan jaminan bebas rate limit.

@@ -10,6 +10,10 @@ CFG = yaml.safe_load((Path(__file__).parents[1] / "config" / "bot.yaml").read_te
 def cfg():
     c = copy.deepcopy(CFG)
     c.setdefault("parliament", {})["enabled"] = False  # tes jalur lama; tes parlemen mengaktifkannya sendiri
+    c["entry_engine"] = "legacy"                       # tes v2 mengaktifkan sendiri
+    c.setdefault("analysis", {})["enabled"] = False   # tes konsensus mengaktifkannya secara eksplisit
+    c["heartbeat_path"] = None
+    c["kill_path"] = None
     return c
 
 

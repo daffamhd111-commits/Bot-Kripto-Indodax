@@ -1,5 +1,8 @@
 # bot-kripto — bot trading spot Indodax dengan batas rugi total absolut
 
+> **Dokumen proyek (baca berurutan, juga oleh agen AI):** [`AGENTS.md`](AGENTS.md) aturan wajib · [`SPEC.md`](SPEC.md) persyaratan ·
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) susunan kode · `docs/indodax_v2_spec.md` fakta API Indodax.
+
 Target desain: **rugi total (realisasi + belum realisasi, termasuk biaya) tidak melewati Rp50.000.**
 Ini target desain, **bukan jaminan**: harga bisa loncat melewati stop, bursa/API bisa gagal, dan stop loss di sini
 berupa stop perangkat lunak (bot harus hidup). Bot mati permanen di 80% batas (Rp40.000) untuk menyisakan ruang slippage.
@@ -7,16 +10,16 @@ berupa stop perangkat lunak (bot harus hidup). Bot mati permanen di 80% batas (R
 ## Arsitektur singkat
 ```
 data pasar (ccxt/Indodax) ─► sinyal aturan tetap ─┐
-berita RSS + Fear&Greed ─► filter kata kunci ─────┼─► Panel AI (Claude + Gemini + Kimi + DeepSeek, hanya veto/perkecil) ─► LAPISAN RISIKO ─► broker (paper/live) ─► Telegram
+berita RSS + Fear&Greed ─► filter kata kunci ─────┼─► Parlemen AI (approve/veto, ukuran hanya diperkecil) ─► LAPISAN RISIKO ─► broker (paper/live) ─► Telegram
                                                    └──────────────────────────────────────────  (gerbang wajib)
 ```
-- `signals.py` trend-following lambat (SMA 20/50/200, breakout 20, ATR stop), candle 4 jam (dari 1 jam).
+- `signals.py` adalah mesin lama (`entry_engine: legacy`); mode v2 memakai `features.py` dan lima strategi ber-target.
 - `risk.py` batas rugi total/harian, ukuran posisi dari anggaran risiko, filter biaya, data basi, harga menyimpang, flag berita.
-- `signals.py` juga memberi skor kandidat yang dapat diaudit dari kekuatan tren, momentum 20 candle, volume relatif, ATR/stop, dan RSI. Skor bukan prediksi atau probabilitas profit.
-- `ai.py` panel Claude + Gemini + Kimi + DeepSeek: penilaian mandiri lalu satu putaran kritik-silang yang memuat opini semua peer; hanya konsensus bulat yang boleh masuk ke lapisan risiko. JSON tervalidasi, gagal = veto, ukuran tidak bisa diperbesar, berita dianggap tidak tepercaya.
+- `scanner.py` menyaring strategi v2, RR bersih, dan dukungan 3/5 kelompok bukti Python; skor bukan prediksi atau probabilitas profit.
+- `ai.py` Parliament Claude + Gemini + Kimi + DeepSeek: opini awal independen, lalu Babak 2 wajib bulat untuk BUY; respons invalid/veto = HOLD, ukuran tidak bisa diperbesar, berita dianggap tidak tepercaya.
 - `broker.py` `PaperBroker` (default) dan `IndodaxBroker` (limit order via ccxt, batal bila tak terisi 30 detik).
 - `runner.py` loop, stop loss, halt, rekonsiliasi saldo (live), dan perintah Telegram yang dibatasi.
-- `backtest.py` biaya + slippage + batas rugi yang sama (tanpa AI/berita).
+- Backtest v2 memakai strategi yang sama, sinyal candle tertutup diisi pada open candle berikutnya, dan biaya penuh; tetap tanpa AI/berita.
 
 ## Cara Menjalankan (1 Perintah + Kontrol Penuh via Telegram)
 
@@ -27,7 +30,7 @@ Anda cukup menjalankan **satu perintah** di PowerShell (tanpa perlu mengedit `co
 ```
 *(atau cukup `.\.venv\Scripts\python.exe -m botkripto`)*
 
-Bot akan mulai dalam mode `paper` (simulasi) sambil melayani chat Telegram. Setelah berjalan, seluruh kendali dilakukan langsung dari Telegram:
+Bot akan meminta pemilihan mode saat pertama kali dijalankan (mode default di `config/bot.yaml` adalah `select`). Setelah mode dipilih, seluruh kendali dilakukan langsung dari Telegram:
 
 | Perintah Telegram | Fungsi |
 | --- | --- |
@@ -40,6 +43,23 @@ Bot akan mulai dalam mode `paper` (simulasi) sambil melayani chat Telegram. Sete
 | `/start` | Aktifkan entri trading baru (pada mode `paper` atau `live`) |
 | `/stop` | Hentikan entri trading baru (posisi lama tetap dipantau stop loss-nya; chat tetap aktif) |
 | `/flat` | Jual darurat semua posisi tercatat dan aktifkan `HALT` |
+| `/reset-halt` | Tampilkan alasan `HALT`; balas tepat `/reset-halt YES` dalam 60 detik untuk mereset (entri tetap OFF sampai `/start`) |
+| `/modal` | Lihat modal aktif (`capital_idr`) |
+| `/modal <jumlah>` | Ubah batas modal bot secara langsung (contoh: `/modal 2000000`) |
+| `/modal auto` | Sinkronkan modal otomatis ke saldo IDR bebas Indodax (khusus mode `live`) |
+
+| Perintah Telegram | Fungsi |
+| --- | --- |
+| `/status` | Cek mode aktif (`chat` / `paper` / `live`), status entri (`ON`/`OFF`), PnL, dan posisi |
+| `/mode chat` | Mode **hanya chat** (tidak memindai pasar atau membuat order; stop loss posisi lama tetap dipantau) |
+| `/mode paper` | Pindah ke **paper trading** (simulasi uang virtual dengan data pasar nyata) |
+| `/mode live` | Minta aktivasi **live trading** (uang asli) — butuh konfirmasi 2 langkah |
+| `/confirm-live YES` | Konfirmasi pindah ke `live` (berlaku 60 detik; modal otomatis disamakan ke saldo IDR bebas Indodax, entri tetap `OFF` sampai `/start`) |
+| `/cancel-live` | Batalkan permintaan pindah ke `live` |
+| `/start` | Aktifkan entri trading baru (pada mode `paper` atau `live`) |
+| `/stop` | Hentikan entri trading baru (posisi lama tetap dipantau stop loss-nya; chat tetap aktif) |
+| `/flat` | Jual darurat semua posisi tercatat dan aktifkan `HALT` |
+| `/reset-halt` | Tampilkan alasan `HALT`; balas tepat `/reset-halt YES` dalam 60 detik untuk mereset (entri tetap OFF sampai `/start`) |
 | `/modal` | Lihat modal aktif (`capital_idr`) |
 | `/modal <jumlah>` | Ubah batas modal bot secara langsung (contoh: `/modal 2000000`) |
 | `/modal auto` | Sinkronkan modal otomatis ke saldo IDR bebas Indodax (khusus mode `live`) |
@@ -48,6 +68,16 @@ Bot akan mulai dalam mode `paper` (simulasi) sambil melayani chat Telegram. Sete
 | `/help` | Tampilkan daftar perintah |
 | `/reset-chat` | Bersihkan riwayat percakapan chat AI |
 | *(teks biasa)* | Tanya analisis kripto/pasar ke Parlemen AI (tidak pernah membuat order) |
+
+Saat pemindaian, data candle trading di-cache sampai candle 1 jam berikutnya (minimum
+`trading_market.candle_cache_seconds`) dan request publik diberi jeda `trading_market.request_interval_ms`.
+Ini mengurangi burst request yang dapat memicu `429`/`NetworkError`, tetapi bukan jaminan bebas gangguan;
+kegagalan snapshot pasar berulang tetap membuat bot `HALT` dengan detail error terakhir yang tersimpan.
+
+Saat pemindaian, Telegram memberi ringkasan bila tidak ada kandidat dan melaporkan keputusan Parlemen untuk kandidat
+yang dibahas. Pesan BUY adalah rekomendasi/keputusan sidang, bukan bukti order; pesan status membedakan bila order paper
+benar-benar dibuat atau bila kandidat ditahan. Polling Telegram mengulang setelah gangguan dengan jeda bertahap sampai
+60 detik agar koneksi bermasalah tidak menghasilkan log berulang tanpa jeda.
 
 Catatan otomatis saat mode `live`:
 - `capital_idr` otomatis diselaraskan ke saldo IDR bebas akun Indodax saat `/confirm-live YES` berhasil (dapat dibatasi ulang kapan saja dengan `/modal <jumlah>`).
@@ -61,7 +91,13 @@ Buat kunci di `https://indodax.com/trade_api` (tidak tersedia di aplikasi HP):
 - **Spot Trading:** Aktifkan (buat & batalkan order)
 - **IDR & Crypto Withdrawal:** **JANGAN diaktifkan** (bot tidak pernah menarik dana)
 
-Untuk memakai **Indodax Trade API 2.0 (TAPI v2)**, pilih versi kunci **V2** saat membuat di website (kunci V1 dan V2 tidak dapat dipertukarkan), lalu set `indodax.api_version: v2` di [config/bot.yaml](file:///c:/Kerjaan/kripto/bot-kripto/config/bot.yaml) dan uji baca-saja terlebih dahulu:
+Ticker dan candle pasar yang dipakai mode `paper` diambil melalui adaptor pasar publik di `data.py`, jadi tidak memerlukan
+kunci privat. Konfigurasi saat ini memilih V2; `check-indodax` memakai TAPI v2 untuk pemeriksaan akun baca-saja dan tidak
+mengirim order. Jalur V1 melalui CCXT tetap tersedia bila versi konfigurasi diubah secara sengaja, tetapi bukan pilihan
+repo saat ini. Kegagalan ticker/candle publik perlu didiagnosis sebagai masalah koneksi/data, bukan otomatis dianggap
+masalah kunci.
+
+Konfigurasi repo ini memilih **Indodax Trade API 2.0 (TAPI v2)** (`indodax.api_version: v2`); kunci V1 dan V2 tidak dapat dipertukarkan. Pastikan pasangan key/secret di environment adalah kunci V2, lalu jalankan diagnosa baca-saja berikut. Perintah ini membaca saldo dan status izin yang dilaporkan API, tidak mengirim order:
 
 ```powershell
 .\.venv\Scripts\python.exe -m botkripto check-indodax
@@ -76,10 +112,21 @@ pytest                      # semua uji harus lolos
 
 python -m botkripto download --pair BTC/IDR --days 365 --out data/btc.csv
 python -m botkripto backtest --csv data/btc.csv --pair BTC/IDR
-python -m botkripto run     # mode paper (default di config/bot.yaml)
+python -m botkripto run     # pilih mode via tombol Telegram (default: select)
 python -m botkripto check-ai   # DNS, TCP/TLS, API/kuota, dan route fallback; exit 0 jika tiap role sehat
 python -m botkripto chat   # chat Telegram saja; tidak menjalankan trading
 ```
+
+Pada `entry_engine: v2`, backtest/kalibrasi memakai filter dukungan 3/5 metode, candle harian selesai untuk MTF,
+dan tidak mengarang peringkat relative strength jika kurang dari empat pair tersedia. Ini memperbaiki keselarasan
+simulasi, bukan bukti profitabilitas atau akurasi.
+Saat pemindaian v2, runtime memakai frame tertutup 1 jam, timeframe utama, dan 1 hari untuk MTF bila tersedia.
+Voting trade Parlemen mendapat hingga 20 candle tertutup timeframe utama sebagai deret indikator dan ringkasan
+keselarasan MTF; candle historis mentah tidak disertakan dalam deret tersebut. Ini konteks perubahan tren masa lalu,
+bukan prediksi atau jaminan akurasi. Indikator yang belum cukup histori tetap tidak diketahui.
+`calibrate` juga merangkum hasil trade menurut kuartil rank ATR 100 candle pada candle sinyal dan momentum 20 candle.
+Diagnostik ini hanya untuk melihat apakah hasil historis berbeda saat volatilitas relatif tinggi; tidak mengubah entry
+bot, dan sampel kecil tetap lemah.
 
 ### Chat Telegram tanpa koneksi akun Indodax
 
@@ -97,7 +144,7 @@ Chat pribadi hanya menerima akun yang membuka chat tersebut. Jika bot digunakan 
 `TELEGRAM_USER_ID` dengan ID numerik pengguna yang diizinkan; tanpa itu pesan dari grup ditolak.
 
 Untuk memakai satu proses yang sekaligus memantau pasar dan menerima chat, jalankan
-`python -m botkripto run` (default `paper`). Kirim pertanyaan biasa; tidak perlu perintah harga
+`python -m botkripto run` (pilih mode via tombol Telegram). Kirim pertanyaan biasa; tidak perlu perintah harga
 khusus. Setiap pertanyaan mengambil snapshot seluruh ticker pair IDR Indodax, menganalisis candle
 4 jam maksimal 25 pair berlikuiditas tertinggi (pair yang disebut secara spesifik diprioritaskan), dan
 menyertakan seluruh ticker pair IDR Indodax serta CoinGecko top 100 berdasarkan kapitalisasi pasar.
@@ -137,6 +184,13 @@ memakai snapshot ticker batch setiap loop. Pasangan non-IDR tidak termasuk karen
 dan modal bot menggunakan IDR. `pairs` hanya menjadi fallback bila scan dinamis dimatikan atau adapter
 market tidak menyediakan snapshot batch.
 
+Pada mode `paper`, pengambilan candle historis mencoba mengambil halaman yang lebih lama bila halaman
+awal belum cukup (maksimal 4 halaman per pair), dan pembacaan publik mengulang satu kali untuk timeout
+koneksi saja; error rate-limit tidak diulang. Mode lain tidak memakai retry atau pagination tambahan.
+Perintah `report` menampilkan `cakupan_data_terakhir`: pair yang diminta, jumlah candle yang siap, serta
+alasan pair dilewati/gagal. Pengambilan berhalaman memakai adapter CCXT dan sudah diuji dengan bursa
+tiruan; kecukupan historis dan perilaku paging Indodax asli belum diverifikasi.
+
 Kimi dan DeepSeek dikonfigurasi untuk ikut diskusi chat dan panel keputusan trading. Auditor DeepSeek
 mencoba OpenRouter, lalu Groq, lalu Gemini melalui endpoint OpenAI-compatible. Route yang key/model-nya
 kosong dilewati; fallback Gemini menggunakan `GEMINI_API_KEY` yang sama kecuali `DEEPSEEK_FALLBACK2_KEY`
@@ -172,9 +226,9 @@ izin baca dan trading saja (tanpa penarikan), lalu jalankan:
 python -m botkripto run --i-understand
 ```
 
-Saat proses ini berjalan, bot **otomatis** memeriksa pasar. Order live hanya dicoba pada candle
-baru jika sinyal, panel AI, dan seluruh gerbang risiko menyetujuinya; bot tidak selalu langsung
-membeli saat dinyalakan.
+Entri live v2 ditahan kecuali Parliament berperan `lead` dan bukti bot bayangan A/B memenuhi syarat `check-live`.
+Order harus tetap lolos kandidat Python, persetujuan dua babak, dan seluruh gerbang risiko; perpindahan mode saja
+tidak membuat entry.
 
 Sebagai alternatif, proses boleh dimulai dalam `paper` dan mode live diminta via Telegram hanya
 jika konfigurasi `telegram.allow_live_switch: true` serta flag `--allow-telegram-live` diberikan:
@@ -197,10 +251,42 @@ berjalan dan bukan cara menghidupkan kembali bot setelah proses mati.
 - Telegram `/live`: meminta aktivasi live dua langkah hanya jika operator mengaktifkan kedua opt-in.
   Teks chat biasa tetap hanya untuk analisis, tidak pernah menjadi perintah trading.
 - HALT keselamatan tidak bisa dibuka dengan `/start`. Setelah memeriksa penyebab dan memastikan
-  posisi aman, hentikan proses, lalu reset secara lokal dengan
-  `python -m botkripto reset-halt --confirm`. Jangan reset jika belum siap menjalankan ulang.
+  posisi aman, reset secara lokal dengan `python -m botkripto reset-halt --confirm`, atau dari
+  Telegram dengan `/reset-halt` lalu `/reset-halt YES` dalam 60 detik. Reset Telegram tidak
+  menggantikan pemeriksaan order/saldo di Indodax; setelah reset entri tetap OFF sampai `/start`.
+  Jangan reset jika belum siap menjalankan ulang.
 - `Ctrl+C` hanya mematikan proses; itu **bukan** perintah jual dan stop loss perangkat lunak tidak
   berjalan setelah proses mati. Pastikan posisi sudah ditutup atau siap dikelola manual.
+
+## Sambutan dan Format Pesan Telegram
+
+Saat bot pertama kali dijalankan (`run_forever`), bot mengirim sambutan pembuka ke Telegram:
+
+```
+👋 Halo! Bot Kripto Indodax siap.
+Mode: PAPER (Paper trading — simulasi, uang virtual)
+
+📝 Status Bot
+Mode: PAPER | Entri: OFF | ✅ HALT: TIDAK
+Realized: Rp0 | Unrealized: Rp0 | Batas: Rp50.000
+Posisi: tanpa posisi
+
+Perintah cepat:
+• /status — lihat status, posisi, dan batas rugi
+• /start — izinkan entri beli baru
+• /stop — matikan entri baru (posisi lama tetap dipantau)
+• /flat — tutup semua posisi dan HALT
+• /reset-halt — lihat alasan HALT, lalu /reset-halt YES (60 detik)
+• /help — daftar semua perintah
+
+Jika bot HALT: gunakan /reset-halt lalu /reset-halt YES (60 detik).
+Selalu periksa saldo dan order di Indodax sebelum reset.
+```
+
+Semua pesan Telegram menggunakan plain text dengan emoji agar rapi dan mudah dibaca:
+- ✅ / ⛔ / 🛑 — status aman / dinonaktifkan / HALT
+- 📊 / 💰 / ⚠️ — informasi data dan peringatan
+- 🔴 / 📝 / 💬 — mode live / paper / chat
 
 Kredensial trading memberi bot kewenangan membuat order beli/jual di akun tersebut. Gunakan akun
 khusus bila memungkinkan, jangan beri izin penarikan, dan jangan bagikan atau kirim API secret ke
@@ -215,7 +301,7 @@ bergerak atau gagal.
 4. URL RSS di `news.feeds` belum diverifikasi dari lingkungan pembuatan; ganti bila perlu.
 5. Isi key/model Claude, Gemini, Kimi, dan DeepSeek sesuai `.env.example`. Untuk route auditor, sediakan minimal OpenRouter; Groq opsional sebagai fallback pertama dan Gemini memakai `GEMINI_API_KEY` sebagai fallback terakhir. Nama model harus tersedia di console provider; akses API dan biaya dapat berbeda dari langganan chat.
 6. Keempat provider aktif wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
-7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. `risk.max_open_positions` tetap menjadi batas final order; biarkan `1` saat paper test pertama.
+7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. Batas posisi simultan konservatif saat ini `3` atas persetujuan pemilik; risiko per trade, eksposur, korelasi, batas harian, dan HALT tetap membatasi order. Validasi hasil di paper dan jangan anggap jumlah posisi ini sebagai bukti siap live.
 
 ## Catatan model reasoning (penyebab umum jawaban kosong/error)
 Provider yang memakai *reasoning* menghitung token reasoning dalam batas output, sehingga batas kecil
@@ -251,11 +337,17 @@ cd C:\lokasi\bot-kripto
 Fraksi nonaktif hanya bila SELURUH rantainya gagal (401/402/404/429/timeout/jaringan): ia standby sementara dan otomatis
 ikut bersidang lagi setelah jeda (auto-rejoin). Mandatnya dialihkan ke anggota aktif. Bila hanya 1 provider hidup terbentuk
 Sidang Majelis Ganda (2 kursi virtual); bila 0, keputusan dikunci HOLD. Sidang 2 babak: Babak 1 paralel dengan
-`<critical_scratchpad>` (tag terbuka = respons terpotong = error), Fast-Path bila bulat, BUY vs SELL langsung HOLD,
-Babak 2 hanya menerima ringkasan JSON (scratchpad dipangkas Python) dan mengambil `min(agreed_position_multiplier)`.
+`<critical_scratchpad>` (tag terbuka = respons terpotong = error), pendapat Babak 1 independen, BUY vs SELL langsung HOLD,
+Babak 2 hanya menerima ringkasan JSON (scratchpad dipangkas Python); entri BUY wajib disetujui bulat pada Babak 2.
+
+Sebelum sidang, Python mensyaratkan dukungan minimal 3 dari 5 kelompok bukti (tren/MTF, momentum/RSI,
+breakout/volume, relative strength, volatilitas/rentang). Data hilang bersifat netral dan tren turun memveto.
+Ini filter heuristik yang dapat saling berkorelasi, bukan lima estimasi independen atau klaim akurasi lebih tinggi.
+`scan-report` menampilkan dukungan, pertentangan, dan alasan penolakan.
 
 **Entri trading lebih ketat daripada chat:** butuh 3 kursi NYATA (`parliament.min_quorum: 3`); satu fraksi mati = HOLD.
-Majelis Ganda hanya untuk chat. Di mode live, semua anggota lewat vendor yang sama = tidak ada entri.
+Majelis Ganda atau satu vendor saja tidak boleh memutus entry. Peran default paper adalah `lead`; live v2 menahan entry
+sampai bot bayangan A/B memenuhi syarat bukti.
 
 **Pagar keras (`guard.py`)** menolak, tidak memotong diam-diam: band harga (-2% / +0,3%), TTL maks 60 menit, stop wajib dan
 hanya boleh dinaikkan, rasio untung-rugi bersih >= 1:1,8 (entri) / 1:3 (tambah), ukuran = min(profil, 25% Kelly, sisa
@@ -264,17 +356,39 @@ anggaran), pengali AI hanya 0..1, total risiko posisi terbuka <= sisa anggaran, 
 `proposal.py` memvalidasi skema usulan (di luar skema = error = HOLD) dan menggabungkan hasil tiga fraksi di Python.
 Panel AI berjalan di thread terpisah pada mode nyata: **stop dan batas rugi tidak menunggu AI**.
 
-| Tahap (dokumen 10.5) | Status |
-| --- | --- |
-| 1. Perbaikan keselamatan | Selesai (kuorum 3, keragaman vendor, jalur cadangan diganti, proxy ke transport, scratchpad terbuka = error, harga dicek ulang setelah debat, jeda jalur gagal) |
-| 2. `proposal.py`, `guard.py` | Selesai + diuji |
-| 3. `features.py`, `strategies/`, `scanner.py` | BELUM |
-| 4. Parlemen sebagai pengusul (skema 10.3 dipasang ke runner) | BELUM (parser dan penggabungan siap; belum dihubungkan ke order) |
-| 5. `position_manager.py` | BELUM (stop tetap dikelola `runner.py` lama) |
-| 6. `shadow.py`, `journal.py`, `report.py`, `ruin.py`, `stress.py` | BELUM (audit veto parlemen sudah ada di `parliament_audit.py`) |
-| 7. `sentiment.py` | BELUM, nonaktif default |
+### Status arsitektur v2 (jujur; rincian di `ARCHITECTURE.md` bagian 12)
 
-Aturan `min_rr_entry` belum dipasang ke strategi lama karena strategi itu tidak punya target (keluar lewat trailing/SMA);
-memasangnya sekarang akan memblokir semua entri. Ia aktif saat usulan membawa `target_1` (tahap 4).
-Tidak ada jaminan untung atau batas rugi: stop ada di sisi bot, jadi gap harga, laptop mati, atau internet putus dapat
-membuat rugi melewati batas. Ini bukan nasihat keuangan.
+| Komponen | Status |
+| --- | --- |
+| Pemindai, 5 strategi ber-target, fitur, pagar RR bersih (mengikat), kedalaman, batas gap | Terpasang dan teruji (`entry_engine: v2`, default) |
+| Manajer posisi (parsial, impas, trailing, time stop), jurnal, pembusukan strategi | Terpasang dan teruji |
+| Parlemen: `lead` (default paper), `shadow`, dan `off` (usulan, niat ber-TTL, tinjauan posisi) | Terpasang; teruji dengan klien AI tiruan, belum ke provider nyata |
+| Bot bayangan A/B, `report`, `check-live`, `calibrate`, `stress`, `ruin`, `check-modal` | Terpasang dan teruji |
+| Kill switch (`data/KILL`), heartbeat + `watchdog`, skrip PowerShell | Terpasang dan teruji |
+| Tambah posisi (`decide_add`), skema usulan penuh (`parse_proposal`), `deadman.py`, `sentiment.py` | Ada, **tidak dipanggil runner** / nonaktif |
+| Stop di sisi bursa | **Tidak ada**: stop adalah perangkat lunak |
+| Bukti keunggulan strategi / nilai tambah parlemen | **Belum ada** (butuh paper trading + bayangan A/B) |
+
+Mode `entry_engine: legacy` mempertahankan strategi lama (tanpa target; pagar RR tidak mengikat) untuk pembanding.
+Tidak ada jaminan untung atau batas rugi: gap harga, laptop mati, atau internet putus dapat membuat rugi melewati batas
+(`python -m botkripto stress` mencatat gap yang tidak terlindungi). Ini bukan nasihat keuangan.
+
+## Ketahanan data dan pemulihan otomatis
+
+**Soft halt + auto-recovery.** Ketika snapshot pasar gagal berturut-turut mencapai `max_consecutive_errors`, bot tidak langsung HALT permanen. Sebelumnya, bot masuk **soft halt**: entri baru dimatikan, data dicoba ulang otomatis setiap `soft_halt_retry_minutes` (default 30 menit). Jika data pulih, soft halt berakhir otomatis (entri masih butuh `/start`). Bila soft halt mencapai `soft_halt_max_retries` tanpa pulih, baru bot HALT permanen yang butuh reset manual (`reset-halt --confirm` atau Telegram `/reset-halt` + YES).
+
+**Exponential backoff per pair.** Setiap kegagalan transient (NetworkError, rate limit, dll.) pada pair yang sama memperpanjang jeda sebelum mencoba lagi (`base × 2^(n-1)`, capped di `_BACKOFF_MAX_SECONDS`). Pair yang sukses mengembalikan hitungan kegagalan ke nol.
+
+**Toleransi candle usang.** Jika bursa terlambat menerbitkan candle terbaru, bot tidak langsung menganggapnya sebagai error (implementasi penuh disesuaikan saat kalibrasi data Indodax nyata).
+
+## Deteksi opportunity di celah (gap / inefficiency)
+
+Bot mendeteksi celah pasar sebagai sinyal tambahan untuk strategi dan Parlemen:
+
+- **Price gap:** perbandingan open candle terbaru vs prev close. Gap >= `gap_min_pct` dan >= `gap_volatility_multiplier × ATR` ditandai sebagai significant.
+- **Volume spike:** volume candle terbaru >= `volume_spike_multiplier × rata-rata volume 20 candle`.
+- **Regime volatil:** ATR dalam rentang `volatility_regime_min_atr_pct`–`max_atr_pct`.
+
+Arah opportunity: **gap_down_buy** (harga terbuka jauh di bawah, potensi mean reversion ke atas) atau **gap_up_sell** (harga terbuka jauh di atas, potensi ambil untung). Informasi gap dikirim ke Telegram dan disertakan pada setiap kandidat pemindaian. Deteksi ini **tidak mengubah pagu risiko**; hanya menandai pair layak diperhatikan.
+
+Semua nilai di `trading_market:` di `config/bot.yaml` adalah **PLACEHOLDER** — kalibrasi dari data Indodax nyata sebelum live.

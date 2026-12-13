@@ -813,6 +813,74 @@ class Analyst:
                        sorted({f for v in opinions.values() for f in v.flags}),
                        {name: asdict_verdict(v) for name, v in opinions.items()})
 
+    def independent_propose(self, universe: list[dict], ctx: dict, max_proposals: int = 2) -> list[dict]:
+        """AI secara independen mencari kandidat tambahan yang mungkin terlewat scanner Python.
+        
+        `universe`: daftar {pair, df, price} dari semua pair dengan candle baru.
+        Mengembalikan daftar kandidat tambahan yang disarankan AI (di luar filter Python).
+        """
+        if not universe:
+            return []
+        if not self.cfg.get("enabled", True):
+            return []
+        if not self.providers:
+            return []
+        
+        # Siapkan ringkasan ringkas untuk AI (tanpa data mentah terlalu besar)
+        summary = []
+        for u in universe[:20]:  # batasi untuk hemat token
+            pair = u.get("pair", "")
+            df = u.get("df")
+            price = u.get("price", 0)
+            if df is None or len(df) == 0:
+                continue
+            try:
+                close = float(df["close"].iloc[-1])
+                prev_close = float(df["close"].iloc[-2]) if len(df) > 1 else close
+                chg = (close / prev_close - 1) * 100 if prev_close else 0
+                rsi = float(df.get("rsi", pd.Series([50])).iloc[-1]) if "rsi" in df.columns else 50.0
+                summary.append({"pair": pair, "price": price, "change_pct": round(chg, 2), "rsi": round(rsi, 1)})
+            except Exception:
+                continue
+        
+        if not summary:
+            return []
+        
+        ctx_ai = {**ctx, "ai_scan_universe": summary, "max_proposals": max_proposals}
+        
+        # Minta setiap AI provider untuk mempropose kandidat tambahan
+        timeout = self._stage_timeout()
+        err = lambda p, exc: CandidateRecommendation(reason=f"proposal {p.name} gagal: {_provider_error(exc)}")
+        names = [p.name for p in self.providers]
+        opinions = dict(zip(names, _fan_out(self.providers, lambda p: p.propose_candidates(ctx_ai, max_proposals),
+                                            err, timeout)))
+        
+        # Kumpulkan proposal yang sepakat (>=2 provider menyebut pair yang sama)
+        pair_votes: dict[str, list] = {}
+        for name, v in opinions.items():
+            for pair in v.pairs:
+                pair_votes.setdefault(pair, []).append((name, v.reason))
+        
+        proposed = []
+        for pair, votes in pair_votes.items():
+            if len(votes) >= max(1, len(names) // 2):  # setengah atau lebih sepakat
+                # Cari data untuk pair ini
+                u = next((x for x in universe if x.get("pair") == pair), None)
+                if u:
+                    proposed.append({
+                        "pair": pair,
+                        "df": u.get("df"),
+                        "price": u.get("price", 0),
+                        "signal": None,  # akan diisi runner dengan sinyal default
+                        "strategy": "ai_proposal",
+                        "regime": "ai_detected",
+                        "ai_proposal": True,
+                        "ai_votes": len(votes),
+                        "ai_reasons": [r for _, r in votes],
+                    })
+        
+        return proposed[:max_proposals]
+
     def select_candidates(self, candidates: list[dict], ctx: dict) -> dict[str, Verdict]:
         """Diskusi panel dan konsensus ketat atas kandidat yang sudah tersaring.
 
@@ -869,6 +937,7 @@ class Analyst:
             "candidate": candidate_brief(candidate, self.root_cfg),
             "kandidat_tanpa_harga": {"pair": candidate["pair"], "alasan_sinyal": candidate["signal"].reason},
             "metrics": candidate.get("metrics") or {},
+            "method_evidence": candidate.get("method_evidence") or {},
             "orderbook": candidate.get("depth"),
             "risk_budget": ctx.get("risk_budget"),
             "recent_trades": ctx.get("recent_trades"),
@@ -879,8 +948,20 @@ class Analyst:
         allow = result.decision == "BUY" and result.position_size_factor > 0
         reason = (f"parlemen {result.decision} ({result.rounds} babak, {len(result.quorum)} kursi"
                   f"{', majelis ganda' if result.majelis_ganda else ''}): {result.reason}")[:500]
+        opinions = {"parliament": result.as_dict()}
+        if allow:
+            from .proposal import merge_fields
+            buys = [s for s in result.seats if s.get("vote") == "BUY"]
+            opinions["proposal"] = {**merge_fields(buys), "pengali_ukuran": result.position_size_factor,
+                                    "strategi": candidate.get("strategy") or getattr(candidate["signal"], "strategy", "legacy")}
         return Verdict(allow, result.position_size_factor if allow else 0.0, result.confidence, reason,
-                       list(result.flags), {"parliament": result.as_dict()})
+                       list(result.flags), opinions)
+
+    def review_positions(self, infos: list, ctx: dict | None = None) -> dict:
+        """Tinjauan posisi terbuka oleh parlemen (hanya mengetatkan stop / menjual lebih awal)."""
+        if self.parliament is None:
+            return {}
+        return self.parliament.review_positions(infos, ctx)
 
     def parliament_chat(self, question: str, market_context: dict, history: list[dict] | None = None) -> str:
         """Pertanyaan kripto -> sidang parlemen; balasan siap-Telegram (kuorum, keputusan, argumen per fraksi)."""

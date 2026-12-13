@@ -56,6 +56,7 @@ def uptrend_df():
 def mk(allow=True, flags=None, mult=1.0):
     c = cfg()
     c["risk"]["min_edge_multiple"] = 1.0   # uji alur; aturan edge diuji terpisah di test_risk
+    c["risk"]["max_open_positions"] = 1    # tes ini memeriksa alur satu posisi; multi-posisi diuji terpisah
     df = uptrend_df()
     store = Store()
     n = Notif()
@@ -97,12 +98,118 @@ def test_ai_size_reduction_applies():
     assert s2.positions()[0].cost_idr < s1.positions()[0].cost_idr * 0.6
 
 
-def test_data_errors_halt():
+def test_data_errors_soft_halt_not_permanent():
+    """3 error berturut-turut → soft halt (bukan HALT permanen langsung)."""
     bot, store, n, _ = mk()
     bot.market.fail = True
     for _ in range(3):
         bot.step()
+    assert not store.halted(), "Soft halt seharusnya tidak langsung HALT permanen"
+    sh = store.get("soft_halt")
+    assert sh and sh.get("active"), "Bot harus berada dalam soft halt"
+    assert "last_market_error" in str(store.get("last_market_error") or {}) or store.get("last_market_error") is not None
+
+
+def test_data_errors_soft_halt_stores_detail():
+    """Soft halt menyimpan detail error terakhir (diredaksi) di kv."""
+    bot, store, n, _ = mk()
+    bot.market.fail = True
+    bot.cfg["risk"]["max_consecutive_errors"] = 2
+    for _ in range(2):
+        bot.step()
+    saved = store.get("last_market_error")
+    assert saved is not None
+    assert saved["kind"] == "RuntimeError"
+    assert "down" in saved["detail"]
+    sh = store.get("soft_halt")
+    assert sh and sh.get("active")
+
+
+def test_snapshot_halt_reason_redacts_secrets(monkeypatch):
+    bot, store, n, _ = mk()
+
+    def boom(pair):
+        raise RuntimeError("password=hunter2")
+
+    monkeypatch.setattr(bot.market, "last_price", boom)
+    bot.cfg["risk"]["max_consecutive_errors"] = 1
+    bot.step()
+    assert "hunter2" not in str(store.get("last_market_error"))
+    sh = store.get("soft_halt")
+    assert sh and sh.get("active"), "max_consecutive_errors=1 harus trigger soft halt"
+
+
+def test_soft_halt_retries_exhausted_becomes_permanent_halt():
+    """Soft halt retries habis → HALT permanen."""
+    bot, store, n, _ = mk()
+    bot.market.fail = True
+    bot.cfg["risk"]["max_consecutive_errors"] = 1
+    bot.cfg["risk"]["soft_halt_max_retries"] = 2   # first retry = soft halt, second = exhausted
+    bot.cfg["risk"]["soft_halt_retry_minutes"] = 0
+    # Trigger soft halt (retries=1 < max=2)
+    bot.step()
+    sh = store.get("soft_halt")
+    assert sh and sh.get("active"), "Pertama-tama harus soft halt"
+    assert not store.halted()
+    # Trigger lagi: retries=2 >= max=2 → HALT permanen
+    bot.step()
+    assert store.halted(), "Setelah retries habis, harus HALT permanen"
+
+
+def test_soft_halt_auto_recovery_when_data_recovers():
+    """Setelah data pulih, soft halt keluar otomatis (entries masih butuh /start)."""
+    bot, store, n, _ = mk()
+
+    # Pertama-tama gagal → soft halt
+    bot.market.fail = True
+    bot.cfg["risk"]["max_consecutive_errors"] = 1
+    bot.cfg["risk"]["soft_halt_retry_minutes"] = 0
+    bot.step()
+    sh = store.get("soft_halt")
+    assert sh and sh.get("active")
+
+    # Data pulih → soft halt keluar, entries tetap OFF (butuh /start)
+    bot.market.fail = False
+    bot.step()
+    sh = store.get("soft_halt")
+    assert sh is not None and not sh.get("active"), "Soft halt harus nonaktif setelah data pulih"
+    assert store.get("entries_disabled") is True, "Entries harus tetap OFF setelah soft halt (butuh /start)"
+
+
+def test_telegram_reset_halt_requires_confirmation():
+    bot, store, n, _ = mk()
+    store.halt("3 error data berturut-turut: RuntimeError: down")
+    n.cmds = ["/reset-halt"]
+    bot.step()
     assert store.halted()
+    assert any("/reset-halt YES" in m and "3 error data" in m for m in n.msgs)
+
+    n.cmds = ["/reset-halt YES"]
+    bot.step()
+    assert not store.halted()
+    assert store.get("entries_disabled") is True
+
+
+def test_telegram_reset_halt_confirmation_expires():
+    bot, store, n, _ = mk()
+    now = [bot.clock()]
+    bot.clock = lambda: now[0]
+    store.halt("perintah /flat")
+    n.cmds = ["/reset-halt"]
+    bot.step()
+    now[0] += 61
+    n.cmds = ["/reset-halt YES"]
+    bot.step()
+    assert store.halted()
+    assert any("kedaluwarsa" in m for m in n.msgs)
+
+
+def test_telegram_reset_halt_yes_without_prompt_is_rejected():
+    bot, store, n, _ = mk()
+    store.halt("perintah /flat")
+    n.cmds = ["/reset-halt YES"]
+    bot.step()
+    assert store.halted() and any("kedaluwarsa" in m for m in n.msgs)
 
 
 def test_total_cap_halts_and_flattens():

@@ -249,7 +249,7 @@ def test_total_open_risk_never_exceeds_remaining_budget_random_seeds():
         rng = random.Random(seed)
         store = Store()
         rm = RiskManager(c, store)
-        for i in range(rng.randint(0, 2)):
+        for i in range(rng.randint(0, 3)):
             entry = rng.uniform(1_000, 1_000_000)
             stop = entry * rng.uniform(0.9, 0.99)
             store.open_position(Position(f"P{i}/IDR", rng.uniform(0.0001, 0.2), entry, stop, rng.uniform(5_000, 200_000), 0))
@@ -260,6 +260,9 @@ def test_total_open_risk_never_exceeds_remaining_budget_random_seeds():
             committed = guard.open_risk(store.positions())
             new_risk = dec.idr_amount * sig.stop_pct
             assert committed + new_risk <= rm.hard_limit_idr() - rm.loss_so_far(0.0) + 1e-6, f"seed {seed}"
+            exposure = sum(p.cost_idr for p in store.positions()) + dec.idr_amount
+            gap_loss = exposure * (c["risk"]["gap_tolerance_pct"] / 100 + rm.cost["roundtrip"])
+            assert gap_loss <= rm.hard_limit_idr() - rm.loss_so_far(0.0) + 1e-6, f"gap seed {seed}"
 
 
 # ------------------------------------------------------------------ runner

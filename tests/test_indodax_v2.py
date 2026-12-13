@@ -23,6 +23,12 @@ def _client(srv: FakeIndodaxV2Server, now_ms: int = 1_700_000_000_000, **kw) -> 
     )
 
 
+def test_repository_config_selects_indodax_v2():
+    from helpers import cfg
+
+    assert cfg()["indodax"]["api_version"] == "v2"
+
+
 def test_official_hmac_sha256_vector():
     # Vektor tetap dari INDODAX-TradeAPI-2-Private.md (bagian SIGNED Endpoint Examples)
     secret = "f60617a68fcce028f0a90bc9eb765d17379eb548cc935c01a7ee3186eecf870e9b68f27a31bcfe8d"
@@ -187,4 +193,71 @@ def test_check_indodax_never_posts_order(capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert "Saldo IDR bebas" in out and srv.api_key not in out and srv.secret_key not in out
+
+
+def test_check_indodax_v1_uses_ccxt_balance_read_only(monkeypatch, capsys):
+    import sys
+    from types import SimpleNamespace
+
+    from botkripto import cli as climod
+    from helpers import cfg
+
+    captured = {}
+
+    class ReadOnlyClient:
+        def fetch_balance(self):
+            return {"free": {"IDR": 12345}}
+
+    def create_client(options):
+        captured.update(options)
+        return ReadOnlyClient()
+
+    monkeypatch.setenv("INDODAX_API_KEY", "test-api-key")
+    monkeypatch.setenv("INDODAX_API_SECRET", "test-api-secret")
+    monkeypatch.setitem(sys.modules, "ccxt", SimpleNamespace(indodax=create_client))
+
+    c = cfg()
+    c["indodax"] = {"api_version": "v1"}
+    rc = climod._check_indodax(c)
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert captured == {
+        "apiKey": "test-api-key",
+        "secret": "test-api-secret",
+        "enableRateLimit": True,
+    }
+    assert "baca-saja" in out
+    assert "test-api-key" not in out and "test-api-secret" not in out
+
+
+def test_check_indodax_v1_fails_without_credentials(monkeypatch, capsys):
+    from botkripto import cli as climod
+    from helpers import cfg
+
+    monkeypatch.delenv("INDODAX_API_KEY", raising=False)
+    monkeypatch.delenv("INDODAX_API_SECRET", raising=False)
+    c = cfg()
+    c["indodax"] = {"api_version": "v1"}
+
+    assert climod._check_indodax(c) == 1
+    assert "belum tersedia" in capsys.readouterr().out
+
+
+def test_check_indodax_v1_explains_bad_signature_without_echoing_credentials(capsys):
+    from botkripto import cli as climod
+    from helpers import cfg
+
+    class InvalidCredentials:
+        def fetch_balance(self):
+            raise RuntimeError('{"error":"Invalid credentials. Bad sign.","error_code":"bad_sign"}')
+
+    c = cfg()
+    c["indodax"] = {"api_version": "v1"}
+    rc = climod._check_indodax(c, client=InvalidCredentials())
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert "bad_sign" in out
+    assert "versi kunci cocok" in out
 

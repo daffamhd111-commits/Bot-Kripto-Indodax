@@ -9,3 +9,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 logs/
+data/heartbeat.json
+data/heartbeat.tmp
+*.log

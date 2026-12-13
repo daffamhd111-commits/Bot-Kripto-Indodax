@@ -211,6 +211,33 @@ def check_event_blackout(now_ts: float, events: list | None, hours: float) -> Ch
     return c
 
 
+def check_depth(depth: dict | None, amount_idr: float, r: dict) -> Check:
+    """Kedalaman order book (10 level) harus >= depth_multiple x ukuran order di KEDUA sisi (masuk dan keluar).
+    Data tidak tersedia = ditolak (gagal tertutup): tanpa kedalaman, slippage tidak dapat diperkirakan."""
+    c = Check()
+    if not depth or "unavailable" in depth:
+        return c.fail("data kedalaman order book tidak tersedia")
+    need = float(r.get("depth_multiple", 10)) * amount_idr
+    ask, bid = float(depth.get("ask_depth_idr", 0)), float(depth.get("bid_depth_idr", 0))
+    if ask < need:
+        c.fail(f"kedalaman ask {ask:,.0f} IDR < {need:,.0f} (depth_multiple x order)")
+    if bid < need:
+        c.fail(f"kedalaman bid {bid:,.0f} IDR < {need:,.0f}: sulit keluar tanpa slippage besar")
+    return c
+
+
+def max_gap_amount(remaining_budget: float, open_exposure: float, gap_pct: float, roundtrip: float) -> float:
+    """Ukuran maksimum agar gap turun `gap_pct`% MELEWATI stop pada semua posisi tetap di dalam sisa anggaran.
+
+    Stop adalah perangkat lunak: bila bot/laptop/internet mati, rugi dibatasi oleh UKURAN posisi, bukan stop.
+    (open_exposure + jumlah) * gap + biaya * jumlah <= sisa anggaran.
+    """
+    gap = gap_pct / 100.0
+    if gap <= 0:
+        return float("inf")
+    return max(0.0, (remaining_budget - open_exposure * gap) / (gap + roundtrip))
+
+
 def check_quorum(real_seats: int, minimum: int) -> Check:
     c = Check()
     if real_seats < minimum:

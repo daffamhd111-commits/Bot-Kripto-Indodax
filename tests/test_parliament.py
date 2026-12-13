@@ -13,7 +13,7 @@ from botkripto.parliament_engine import (
 )
 from botkripto.signals import Signal
 from botkripto.store import Store
-from helpers import cfg
+from helpers import cfg, synth
 
 
 # ------------------------------------------------------------------ alat bantu
@@ -117,6 +117,13 @@ def test_fast_path_unanimous_buy_takes_conservative_size_in_one_round():
     res = par.convene(CHAT)
     assert (res.decision, res.rounds, res.position_size_factor) == ("BUY", 1, 0.4)
     assert all(len(p.calls) == 1 for p in provs.values())
+
+
+def test_trade_unanimity_still_requires_a_second_approval_round():
+    par, provs = three(("BUY", "BUY", "BUY"))
+    result = par.convene(Task("trade", data={"candidate": {"pair": "BTC/IDR"}}))
+    assert (result.decision, result.rounds) == ("BUY", 2)
+    assert all(len(p.calls) == 2 for p in provs.values())
 
 
 def test_buy_vs_sell_cancels_to_hold_without_round2():
@@ -331,7 +338,7 @@ def test_monoculture_reduces_size_in_paper_and_holds_in_live():
 def test_diverse_vendors_keep_full_size():
     par, _ = three()
     res = par.convene(TRADE)
-    assert res.decision == "BUY" and res.position_size_factor == 0.6 and not res.monoculture
+    assert res.decision == "BUY" and res.position_size_factor == 0.5 and not res.monoculture
 
 
 # ------------------------------------------------------------------ informasi per fraksi & keamanan prompt
@@ -424,11 +431,17 @@ def test_verdict_never_enlarges_and_veto_propagates():
 def test_candidate_numbers_are_computed_by_python_and_sent_to_members():
     a = analyst_with({"claude": ("anthropic", voter("BUY")), "kimi": ("moonshot", voter("BUY")),
                       "deepseek": ("deepseek", voter("BUY"))})
-    a.select_candidates([candidate()], {"risk_budget": {"remaining_to_hard_stop_idr": 40000}})
+    cand = candidate()
+    cand["df"] = synth(420, seed=22, hours=4)
+    cand["mtf"] = {"aligned": 2, "of": 3, "detail": {"1h": True, "main": True, "1d": False}}
+    a.select_candidates([cand], {"risk_budget": {"remaining_to_hard_stop_idr": 40000}})
     prompt = a.parliament.providers["deepseek"].calls[0]["prompt"]
     data = json.loads(prompt)["data"]
     cand = data["candidate"]
     assert cand["rasio_untung_rugi_bersih"] > 0 and cand["target_2atr"] == round(1_000_000 * 1.05, 4)
+    assert cand["mtf_alignment"]["aligned"] == 2
+    assert len(cand["trend_history"]["series"]) == 20
+    assert "candidate" not in json.loads(a.parliament.providers["claude"].calls[0]["prompt"])["data"]
     assert data["risk_budget"]["remaining_to_hard_stop_idr"] == 40000 and data["orderbook"]["spread_pct"] == 0.2
 
 

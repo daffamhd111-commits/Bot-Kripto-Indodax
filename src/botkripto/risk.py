@@ -52,7 +52,7 @@ class RiskManager:
     # ---- penentuan ukuran dan persetujuan entri ----
     def size_entry(self, sig: Signal, capital_idr_free: float, n_open: int, unrealized: float,
                    day: str, ticker_price: float, data_age_hours: float,
-                   ai_mult: float = 1.0, hard_flags: list | None = None) -> Decision:
+                   ai_mult: float = 1.0, hard_flags: list | None = None, risk_cap_idr: float | None = None) -> Decision:
         r = self.r
         if self.store.halted():
             return Decision(False, reason=f"bot halt: {self.store.halted()}")
@@ -80,13 +80,27 @@ class RiskManager:
         committed = guard.open_risk(self.store.positions())
         usable_total = self.hard_limit_idr() - self.loss_so_far(unrealized) - committed
         daily_left = r["max_daily_loss_idr"] + (self.store.realized_day(day) + unrealized)
-        risk_idr = min(r["risk_per_trade_idr"], usable_total, daily_left) * ai_mult
+        risk_idr = min(r["risk_per_trade_idr"], usable_total, daily_left)
+        if risk_cap_idr is not None:            # batas dari statistik setup / Kelly: hanya boleh memperkecil
+            risk_idr = min(risk_idr, max(0.0, float(risk_cap_idr)))
+        risk_idr *= ai_mult                     # pengali AI selalu memperkecil ukuran yang sudah dibatasi
         if risk_idr <= 0:
             return Decision(False, reason="anggaran risiko habis")
         # rugi saat stop kena = jumlah * (jarak stop + biaya putaran + slippage sudah di roundtrip)
         amount = risk_idr / (sig.stop_pct + self.cost["roundtrip"])
         cap_exposure = r["max_exposure_pct"] * self.cfg["capital_idr"]
         amount = min(amount, cap_exposure, capital_idr_free)
+        # Batas gap: stop bersifat perangkat lunak, jadi rugi saat gap dibatasi oleh UKURAN posisi (bukan stop).
+        gap_pct = float(r.get("gap_tolerance_pct", 0) or 0)
+        if gap_pct > 0:
+            positions = self.store.positions()
+            exposure = sum(p.cost_idr for p in positions)
+            remaining = self.hard_limit_idr() - self.loss_so_far(unrealized)
+            # Sisakan ruang untuk biaya posisi yang sudah terbuka dan bagi anggaran gap ke slot tersisa.
+            gap_budget = remaining - exposure * self.cost["roundtrip"]
+            gap_cap = guard.max_gap_amount(gap_budget, exposure, gap_pct, self.cost["roundtrip"])
+            slots_left = max(1, int(r["max_open_positions"]) - n_open)
+            amount = min(amount, gap_cap / slots_left * ai_mult)
         if amount < r["min_order_idr"]:
             return Decision(False, reason=f"ukuran order {amount:,.0f} di bawah minimum {r['min_order_idr']:,.0f}")
         return Decision(True, idr_amount=amount, reason="disetujui")
