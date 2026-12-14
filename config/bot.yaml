@@ -142,6 +142,14 @@ ai:
   chat_peer_review: true         # false = lewati kritik-silang (lebih cepat/murah): mandiri -> sintesis
   debate_rounds: 1               # 0 = penilaian mandiri saja; maksimal 1 putaran kritik-silang
   max_candidates: 2              # maksimal kandidat yang boleh direkomendasikan panel per candle
+  # Usulan kandidat independen (dual-signal). AI hanya MENUNJUK pair dari angka Python; entry/stop/target,
+  # pagar RR, bukti metode, anomali, parlemen (kuorum 3 fraksi), kedalaman, dan RiskManager tetap di Python.
+  # Kandidat AI hanya mengisi slot max_candidates yang tidak dipakai pemindai, jadi jumlah sidang/entri tidak bertambah.
+  propose:
+    enabled: true
+    scan_universe_max: 25      # jumlah pair candle baru yang dibaca AI per putaran (hemat token)
+    target_atr: 5.0            # target tren tetap 5 x ATR (bukan dihitung dari RR); usulan yang gagal RR ditolak
+    require_method_support: true   # wajib >= analysis.min_method_support dari bukti metode Python
   providers:
     claude:
       enabled: true

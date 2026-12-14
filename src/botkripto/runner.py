@@ -16,6 +16,7 @@ from . import scanner as scanner_mod
 from .ai import Verdict
 from .journal import TradeJournal
 from .shadow import ShadowAB
+from .strategies import StrategySignal
 from .strategies import stats as strat_stats
 from .data import MarketDataError
 from .chat import ChatWorker, TelegramChat
@@ -695,39 +696,65 @@ class Bot:
         print(f"[scan] {scan.summary()}")
         self.store.set("scan_summary", {"ts": now, "text": scan.summary()})
 
-        # --- AI Dual-Signal: AI juga mencari kandidat tambahan secara independen ---
+        # --- AI Dual-Signal: AI boleh MENUNJUK pair tambahan; rencana, pagar, dan ukuran tetap dihitung Python ---
         ctx_panel = self.ctx_fn()
-        ai_universe = []
-        for pair in new_pairs:
-            df = main_frames.get(pair)
-            if df is not None and len(df) > 0:
-                ai_universe.append({"pair": pair, "df": df, "price": prices.get(pair, 0.0)})
+        max_candidates = max(1, int(self.cfg.get("ai", {}).get("max_candidates", 2)))
+        proposal_cands = []
         ai_proposals = []
-        if ai_universe and hasattr(self.analyst, "independent_propose"):
-            try:
-                ai_proposals = self.analyst.independent_propose(ai_universe, ctx_panel,
-                                                               max_proposals=int(self.cfg.get("ai", {}).get("max_candidates", 2)))
-            except Exception as exc:
-                print(f"[ai] independent_propose gagal: {type(exc).__name__}")
+        # AI hanya mengisi slot yang tidak dipakai pemindai dan hanya saat parlemen memimpin eksekusi.
+        # Jadi jumlah sidang/entri maksimum tidak bertambah dan kandidat aturan tetap tidak tergeser.
+        if role == "lead" and len(scan.candidates) < max_candidates:
+            btc_df = main_frames.get(btc)
+            # Kekuatan relatif dihitung lintas semua frame yang dimuat (sama seperti pemindai), bukan hanya candle baru.
+            rs_map = {p: features.relative_strength(df, btc_df) for p, df in main_frames.items() if p != btc}
+            ai_universe = []
+            for pair in new_pairs:
+                df = main_frames.get(pair)
+                if df is None or len(df) == 0:
+                    continue
+                feat = self._feat(pair, df)
+                if feat is None:
+                    continue
+                row = self._ai_market_row(pair, df, feat, prices.get(pair, 0.0))
+                if row:
+                    ai_universe.append({"pair": pair, "df": df, "price": prices.get(pair, 0.0), "summary": row})
+            rank = features.percentile_rank(rs_map, min_count=4)
+            if ai_universe and hasattr(self.analyst, "independent_propose"):
+                try:
+                    ai_proposals = self.analyst.independent_propose(
+                        ai_universe, ctx_panel, max_candidates - len(scan.candidates))
+                except Exception as exc:
+                    print(f"[ai] independent_propose gagal: {type(exc).__name__}")
+            btc_ok, btc_reason = scanner_mod._btc_regime_ok(btc_df, self.cfg)
+            for proposal in ai_proposals:
+                cand = self._ai_proposal_candidate(proposal, frames, prices, rs_map, rank, btc, btc_ok, btc_reason)
+                if cand is not None:
+                    proposal_cands.append(cand)
+                    self.store.log(cand["pair"], "ai_proposal", {
+                        "alasan": proposal.get("ai_reasons", [])[:3], "suara": proposal.get("ai_votes", 0),
+                        "rr_bersih": cand["metrics"].get("rr_bersih"),
+                        "dukungan_metode": cand["metrics"].get("dukungan_metode")})
 
-        if not scan.candidates and not ai_proposals:
+        if not scan.candidates and not proposal_cands:
+            extra = (f" Usulan AI: {len(ai_proposals)} pair, tidak ada yang lolos pagar Python."
+                     if ai_proposals else "")
             self._notify_ttl(
                 "scan-no-candidate",
                 f"Pemindaian {self.cfg.get('mode', 'unknown')}: {len(new_pairs)} pair diperiksa; "
-                f"{scan.summary()}. Tidak ada kandidat yang dikirim ke Parlemen; tidak ada order baru.",
+                f"{scan.summary()}.{extra} Tidak ada kandidat yang dikirim ke Parlemen; tidak ada order baru.",
             )
             return
 
-        # Gabungkan kandidat scanner + proposal AI (deduplikasi berdasarkan pair)
-        scanner_cands = scan.candidates[: max(1, int(self.cfg.get("ai", {}).get("max_candidates", 2)))]
+        # Gabungkan kandidat scanner + usulan AI yang sudah lolos pagar Python (deduplikasi berdasarkan pair).
+        scanner_cands = scan.candidates[:max_candidates]
         seen_pairs = {c["pair"] for c in scanner_cands}
         merged = list(scanner_cands)
-        for ap in ai_proposals:
-            if ap["pair"] not in seen_pairs:
-                merged.append(ap)
-                seen_pairs.add(ap["pair"])
+        for cand in proposal_cands:
+            if cand["pair"] not in seen_pairs:
+                merged.append(cand)
+                seen_pairs.add(cand["pair"])
 
-        ranked = merged[: max(1, int(self.cfg.get("ai", {}).get("max_candidates", 2)))]
+        ranked = merged[:max_candidates]
         self._enrich_candidates(ranked)
         ranked = self._post_depth_filter(ranked)
         if not ranked:
@@ -740,7 +767,8 @@ class Bot:
         # Enrich dengan deteksi celah (gap/inefficiency) untuk opportunity tambahan.
         self._enrich_with_gap(ranked)
         for c in ranked:                                         # Bot A (aturan tetap) selalu dicatat di bayangan
-            self._shadow_open(self.shadow.book_a, c, now, 1.0, c["price"])
+            if not c.get("ai_proposal"):                         # usulan AI bukan aturan tetap; jangan cemari Bot A
+                self._shadow_open(self.shadow.book_a, c, now, 1.0, c["price"])
         if role == "lead":
             summary = ", ".join(
                 f"{c['pair']} ({c.get('strategy', 'strategi')}, skor {c.get('metrics', {}).get('score', '-')})"
@@ -1136,6 +1164,102 @@ class Bot:
             "direction": direction,
             "price": price,
         }
+
+    # ---------- usulan kandidat independen dari AI (rencana tetap dihitung Python) ----------
+    def _ai_market_row(self, pair: str, df, feat: dict, price: float) -> dict | None:
+        """Ringkasan tren/gap dari fitur Python untuk dibaca AI. Angka di sini bukan keputusan."""
+        try:
+            close = float(df["close"].iloc[-1])
+            prev = float(df["close"].iloc[-2]) if len(df) > 1 else close
+            open_last = float(df["open"].iloc[-1])
+            gap = (open_last / prev - 1) * 100 if prev else 0.0
+            return {"pair": pair, "harga": round(float(price or close), 8),
+                    "perubahan_candle_pct": round((close / prev - 1) * 100, 2) if prev else 0.0,
+                    "gap_terakhir_pct": round(gap, 2),
+                    "rsi": round(float(feat.get("rsi", 50.0)), 1),
+                    "tren": features.regime_of(feat),
+                    "fast_slow_pct": round(float(feat.get("fast_slow_pct", 0.0)), 2),
+                    "momentum_20_pct": round(float(feat.get("momentum_20_pct", 0.0)), 2),
+                    "atr_pct": round(float(feat.get("atr_pct", 0.0)) * 100, 2),
+                    "volume_ratio_20": round(float(feat.get("volume_ratio_20", 0.0)), 2)}
+        except Exception:
+            return None
+
+    def _ai_proposal_candidate(self, proposal: dict, frames: dict, prices: dict, rs_map: dict,
+                               rank: dict, btc: str, btc_ok: bool, btc_reason: str) -> dict | None:
+        """Ubah usulan AI menjadi kandidat berangka. Semua pagar Python yang sama tetap berlaku.
+
+        AI hanya menunjuk pair; entry/stop/target dihitung dari ATR Python (target TIDAK direkayasa agar
+        lolos RR). Kandidat harus lolos likuiditas, premium lokal, rezim BTC, bukti metode, RR bersih,
+        anomali pompa, parlemen (kuorum), kedalaman order book, dan RiskManager.
+        """
+        pair = str(proposal.get("pair") or "")
+        df = proposal.get("df")
+        feat = self._feat(pair, df) if df is not None else None
+        price = float(prices.get(pair) or proposal.get("price") or 0.0)
+        if feat is None or price <= 0:
+            return None
+        if pair in {p.pair for p in self.store.positions()} or pair in self._intents:
+            return None
+        if pair != btc and not btc_ok:
+            self.notify.send(f"TOLAK usulan AI {pair}: rezim BTC {btc_reason}")
+            return None
+        ticker = self._tickers.get(pair) if isinstance(self._tickers, dict) else None
+        if not ticker:
+            return None
+        liq = features.liquidity_check(ticker, self.cfg)
+        if not liq["ok"]:
+            return None
+        prem_ok, prem_reason, prem_val = scanner_mod._local_premium_ok(ticker, self.cfg)
+        if not prem_ok:
+            self.notify.send(f"TOLAK usulan AI {pair}: {prem_reason}")
+            return None
+        regime = features.regime_of(feat)
+        if regime == "turun":
+            return None
+        s = self.cfg["strategy"]
+        atr, atr_pct = float(feat.get("atr", 0.0)), float(feat.get("atr_pct", 0.0))
+        if atr <= 0 or atr_pct <= 0:
+            return None
+        stop_pct = max(s["atr_mult"] * atr_pct, s["min_stop_pct"] / 100)
+        if stop_pct > s["max_stop_pct"] / 100:
+            return None
+        propose_cfg = (self.cfg.get("ai") or {}).get("propose") or {}
+        target_atr = float(propose_cfg.get("target_atr", 3.0))
+        stop_price = price * (1 - stop_pct)
+        target = price + target_atr * atr
+        frame_set = frames.get(pair)
+        mtf = features.mtf_alignment(frame_set, self.cfg) if isinstance(frame_set, dict) else None
+        ctx = {"regime": regime, "rs_pct": rs_map.get(pair), "rs_rank": rank.get(pair), "mtf": mtf}
+        reason = "usulan AI: " + "; ".join(str(r) for r in (proposal.get("ai_reasons") or [])[:2])
+        sig = StrategySignal("ai_proposal", "buy", price, stop_price, stop_pct, atr_pct, target,
+                             reason, {"close": price, "atr": atr, "atr_pct": atr_pct, "rsi": feat.get("rsi"),
+                                      "sma_fast": feat.get("sma_fast"), "sma_slow": feat.get("sma_slow"),
+                                      "sma_regime": feat.get("sma_regime")}, regime)
+        evidence = features.method_evidence(feat, ctx, sig, self.cfg)
+        analysis = self.cfg.get("analysis") or {}
+        if propose_cfg.get("require_method_support", True) and analysis.get("enabled", False):
+            if evidence["hard_veto"] or evidence["support"] < int(analysis.get("min_method_support", 3)):
+                return None
+        rr = guard.reward_risk(price, stop_price, target, cost_fractions(self.cfg)["roundtrip"])
+        if not guard.check_rr(rr, "entry", self.cfg["risk"]).ok:
+            return None
+        anomaly = features.pump_anomaly(feat, None, self.cfg)
+        if anomaly["score"] >= float(self.cfg["risk"].get("pump_block_score", 5)):
+            return None
+        metrics = signals.candidate_metrics(df, self.cfg, sig)
+        metrics.update({"strategy": "ai_proposal", "regime": regime, "rr_bersih": round(rr, 3) if rr else None,
+                        "stop_pct": round(stop_pct * 100, 3), "atr_pct": round(atr_pct * 100, 3),
+                        "rsi": round(float(feat.get("rsi", 50.0)), 2),
+                        "dukungan_metode": evidence["support"], "pertentangan_metode": evidence["against"],
+                        "sampel_statistik": "belum ada (usulan AI)", "premium_pct": prem_val,
+                        "ai_votes": proposal.get("ai_votes", 0)})
+        return {"pair": pair, "df": df, "price": price, "signal": sig, "strategy": "ai_proposal",
+                "rr": round(rr, 3) if rr else None, "regime": regime,
+                "exhaustion": features.exhaustion_score(feat), "anomaly": anomaly,
+                "sample_ok": False, "stats": None, "liquidity": liq, "mtf": mtf,
+                "method_evidence": evidence, "metrics": metrics, "ai_proposal": True,
+                "ai_votes": proposal.get("ai_votes", 0), "ai_confidence": proposal.get("ai_confidence", 0.0)}
 
     def _enrich_with_gap(self, ranked):
         """Tambahkan informasi gap/inefficiency ke setiap kandidat."""

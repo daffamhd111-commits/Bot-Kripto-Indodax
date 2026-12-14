@@ -132,6 +132,7 @@ ST-9: `signals.py` (SMA/breakout/RSI lama, tanpa target) hanya dipakai bila `ent
 | PA-11 | Chat: pertanyaan kripto → sidang parlemen; non-kripto → satu AI aktif yang pintar & hemat (`general_chat_order`); pembatas `chat_sessions_per_hour` (40). |
 | PA-12 | Parlemen hanya boleh memimpin live bila bot bayangan B terbukti mengungguli A setelah biaya pada sampel cukup (`report` → `keputusan_live.approved`). |
 | PA-13 | Dalam voting trade, fraksi yang menerima bukti kandidat membandingkan ringkasan fitur 20 candle tertutup timeframe utama dengan keselarasan MTF. Histori adalah bukti kondisi masa lalu, bukan prediksi atau pengganti veto/gerbang Python; fraksi Makro tetap tidak menerima telemetri harga/kandidat. |
+| PA-14 | Usulan kandidat independen (`ai.propose`) hanya **menunjuk pair** dari ringkasan yang angkanya dihitung Python (tidak boleh pair di luar daftar). Entry/stop/target dihitung Python (stop 2×ATR, target tetap `target_atr`×ATR — bukan dihitung dari RR); usulan wajib lolos likuiditas, premium lokal, rezim BTC, bukti metode 3/5, RR bersih, anomali, parlemen, kedalaman, dan RiskManager. Hanya `role: lead` dan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai: sidang/entri tidak bertambah, kandidat aturan tidak tergeser, Bot A tetap aturan saja. |
 
 ## 10. Pagar keras `guard.py` (GD)
 

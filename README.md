@@ -306,6 +306,7 @@ bergerak atau gagal.
 5. Isi key/model Claude, Gemini, Kimi, dan DeepSeek sesuai `.env.example`. Untuk route auditor, sediakan minimal OpenRouter; Groq opsional sebagai fallback pertama dan Gemini memakai `GEMINI_API_KEY` sebagai fallback terakhir. Nama model harus tersedia di console provider; akses API dan biaya dapat berbeda dari langganan chat.
 6. Keempat provider aktif wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
 7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. Batas posisi simultan konservatif saat ini `3` atas persetujuan pemilik; risiko per trade, eksposur, korelasi, batas harian, dan HALT tetap membatasi order. Validasi hasil di paper dan jangan anggap jumlah posisi ini sebagai bukti siap live.
+8. `ai.propose` (dual-signal) mengizinkan AI **menunjuk** pair tambahan dari candle baru yang angkanya dihitung Python. Entry/stop/target, RR bersih, bukti metode 3/5, anomali, parlemen, kedalaman, dan RiskManager tetap di Python; usulan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai saat `parliament.role: lead`. Matikan dengan `ai.propose.enabled: false` bila ingin aturan tetap saja.
 
 ## Catatan model reasoning (penyebab umum jawaban kosong/error)
 Provider yang memakai *reasoning* menghitung token reasoning dalam batas output, sehingga batas kecil
@@ -367,6 +368,7 @@ Panel AI berjalan di thread terpisah pada mode nyata: **stop dan batas rugi tida
 | Pemindai, 5 strategi ber-target, fitur, pagar RR bersih (mengikat), kedalaman, batas gap | Terpasang dan teruji (`entry_engine: v2`, default) |
 | Manajer posisi (parsial, impas, trailing, time stop), jurnal, pembusukan strategi | Terpasang dan teruji |
 | Parlemen: `lead` (default paper), `shadow`, dan `off` (usulan, niat ber-TTL, tinjauan posisi) | Terpasang; teruji dengan klien AI tiruan, belum ke provider nyata |
+| Usulan kandidat independen AI (`ai.propose`): AI menunjuk pair, rencana & pagar dihitung Python | Terpasang; hanya mengisi slot kosong saat `role: lead`; provider nyata belum diuji |
 | Bot bayangan A/B, `report`, `check-live`, `calibrate`, `stress`, `ruin`, `check-modal` | Terpasang dan teruji |
 | Kill switch (`data/KILL`), heartbeat + `watchdog`, skrip PowerShell | Terpasang dan teruji |
 | Tambah posisi (`decide_add`), skema usulan penuh (`parse_proposal`), `deadman.py`, `sentiment.py` | Ada, **tidak dipanggil runner** / nonaktif |

@@ -68,7 +68,8 @@ Arah dependensi: `cli → runner → {scanner, guard, risk, position_manager, pa
 
 `_step_v2`: muat frame tertutup 1 jam, timeframe utama, dan 1 hari (terisolasi per pair; manajemen posisi tetap memakai frame utama) → `_manage_positions_v2` (`pm.decide` tiap posisi, tiap putaran) → `_shadow_manage` →
 `_process_intents` → deteksi candle baru → `_entries_allowed` (kalender + pelambat) → `scanner.scan` (filter konsensus bukti Python 3/5) →
-ambil `max_candidates` teratas → kedalaman order book + filter anomali → Bot A bayangan membuka → eksekusi menurut `role` (lihat 5).
+bila slot `max_candidates` belum penuh dan `role: lead`, `independent_propose` (AI hanya menunjuk pair dari angka Python) → rencana ATR + pagar Python →
+gabungkan kandidat aturan lebih dulu, usulan AI hanya mengisi slot sisa → kedalaman order book + filter anomali → Bot A bayangan membuka (hanya kandidat aturan) → eksekusi menurut `role` (lihat 5).
 `run_forever` tidur per detik (`_sleep_responsive`) sambil memproses Telegram dan hasil panel; `step()` dibungkus penghitung
 error berturut-turut (HALT bila ≥ `max_consecutive_errors`).
 
@@ -88,6 +89,7 @@ Aturan: koneksi SQLite hanya di **thread utama**. Skema tidak diubah tanpa migra
 
 - **Peran** (`parliament.role`): `off` tanpa panggilan AI; `shadow` aturan tetap mengeksekusi dan parlemen dicatat ke Bot B; `lead` (default paper) parlemen memutus entri. Live v2 memblokir entri sampai role `lead` dan bukti A/B lolos gate.
 - **Bukti metode**: kandidat harus didukung ≥3/5 kelompok bukti Python; data hilang netral, rezim turun veto. Nilai ini heuristik dan saling berkorelasi, bukan lima estimasi independen atau bukti akurasi.
+- **Usulan kandidat independen** (`ai.propose`, dual-signal): AI hanya **menunjuk pair** dari ringkasan pasar yang dihitung Python (harga, perubahan, gap, RSI, rezim, momentum, ATR%, volume). Rencana entry/stop/target dihitung Python (stop 2×ATR dibatasi 1–6%, target tetap `target_atr`×ATR, bukan dari RR). Usulan wajib lolos likuiditas, premium lokal, rezim BTC, bukti metode 3/5, RR bersih ≥1,8, anomali pompa, parlemen (kuorum), kedalaman order book, dan RiskManager. Hanya aktif saat `role: lead` dan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai; jumlah sidang/entri tidak bertambah, kandidat aturan tidak tergeser, dan Bot A (aturan tetap) tidak menerima usulan AI.
 - **Bukti histori untuk voting trade**: kandidat mengirim hingga 20 candle tertutup timeframe utama sebagai deret fitur Python (rezim, gap rata-rata, momentum, ROC, RSI, rasio volume, ATR%), ditambah detail keselarasan 1 jam/timeframe utama/1 hari. Harga mentah candle tidak dikirim dalam deret ini; histori memberi konteks perubahan, bukan prediksi. Fraksi Makro tetap tidak menerima kandidat/telemetri harga, dan veto/gerbang Python tetap berwenang.
 - **Sidang** (`CryptoParliament.convene`): rencana kursi dari `ProviderHealth` → Babak 1 paralel dan independen → konflik/round 2; setiap BUY trading wajib mendapat persetujuan bulat di Babak 2 (ringkasan JSON, scratchpad dipangkas) → kebijakan pasca-sidang (kuorum nyata 3, monokultur dan Majelis Ganda tidak boleh entry).
 - **Mandat**: fraksi nonaktif → mandat dialihkan ke ahli waris yang aktif; 1 provider hidup → dua kursi virtual; kegagalan di tengah babak → rencana ulang, provider yang gagal tidak dicoba ulang dalam sidang yang sama.
@@ -174,6 +176,7 @@ deterministik; uji v2 mengaktifkannya sendiri.
 | Diagnostik momentum vs kuartil rank ATR pada candle sinyal | **Terpasang di `calibrate`**; deskriptif saja, bukan filter entry atau bukti keunggulan |
 | Bayangan A/B + laporan + gerbang live (`report`, `check-live`) | **Terpasang & teruji** |
 | Parlemen `shadow` dan `lead` (usulan, niat ber-TTL, tinjauan posisi), kuorum dinamis | **Terpasang & teruji dengan klien AI tiruan**; belum diuji ke provider nyata |
+| Usulan kandidat independen AI (`ai.propose`: AI menunjuk pair, rencana & pagar Python) | **Terpasang & teruji**; hanya mengisi slot kosong saat `role: lead`, tidak menambah sidang/entri, Bot A tidak tercemar; keandalan provider nyata belum diuji |
 | Kill switch, heartbeat, `watchdog`, skrip PowerShell | **Terpasang & teruji** |
 | Cache candle sampai batas jam + pacing request publik | **Terpasang & teruji**; pacing 350 ms mengikuti batas resmi 180/menit, `Pacer` bersama trading+chat, jeda adaptif saat `429`; burst pendek diuji 2026-12-13 tanpa `429` (bukan jaminan bebas rate limit) |
 | Fetch inkremental candle (1 request/pair/jam) + fallback paginasi penuh | **Terpasang & teruji**; hasil gabungan sama dengan pengambilan penuh (diuji), diukur 0,44 dtk vs 0,95 dtk per pair pada Indodax nyata |
