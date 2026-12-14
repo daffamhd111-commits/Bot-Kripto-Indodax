@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from botkripto.broker import PaperBroker
-from botkripto.data import (IndodaxMarket, MarketDataError, NoCandlesError, PairCooldown, classify_fetch_error,
+from botkripto.data import (IndodaxMarket, MarketDataError, NoCandlesError, Pacer, PairCooldown, classify_fetch_error,
                             clean_ohlcv, to_df)
 from botkripto.risk import RiskManager
 from botkripto.runner import Bot
@@ -85,6 +85,18 @@ class PagedEx(Ex):
         until_ms = int(until * 1000) if until is not None else float("inf")
         eligible = [row for row in candles if since <= row[0] <= until_ms]
         return eligible[-self.page_size:]
+
+
+class RecordingEx(Ex):
+    """Mencatat argumen fetch_ohlcv terakhir untuk membuktikan request inkremental."""
+
+    def __init__(self, book):
+        super().__init__(book)
+        self.last_kwargs = {}
+
+    def fetch_ohlcv(self, pair, tf, since=None, limit=None, params=None):
+        self.last_kwargs = {"since": since, "limit": limit, "params": params}
+        return super().fetch_ohlcv(pair, tf, since=since, limit=limit, params=params)
 
 
 class Notif:
@@ -310,6 +322,117 @@ def test_candle_cache_holds_until_next_hourly_close(monkeypatch):
     monkeypatch.setattr("botkripto.data.time.time", lambda: base + 3600 + 61)
     m.frames("BTC/IDR")
     assert ex.calls["BTC/IDR"] == 2               # candle 1 jam berikutnya: ambil data baru
+
+
+def test_incremental_history_update_uses_one_request_and_keeps_new_candle(monkeypatch):
+    """Steady state: setelah cache berisi riwayat, candle baru diambil dengan 1 request (bukan 3).
+
+    Hasil gabungan harus sama dengan pengambilan penuh: candle baru ikut, jumlah bar tetap `bars_1h`.
+    """
+    c = cfg()
+    c["trading_market"] = {"candle_cache_seconds": 180}
+    history = rows(1501)
+    ex = RecordingEx({"BTC/IDR": history[:-1]})        # berakhir di NOW-2j (candle NOW-1j belum ada)
+    m = IndodaxMarket(c, exchange=ex)
+
+    monkeypatch.setattr("botkripto.data.time.time", lambda: NOW.timestamp() + 300)
+    first = m.frames("BTC/IDR")
+    assert ex.calls["BTC/IDR"] == 1
+    assert first["1h"].index[-1] == NOW - pd.Timedelta(hours=2)
+
+    ex.book["BTC/IDR"].append(history[-1])             # candle NOW-1j sudah tutup
+    monkeypatch.setattr("botkripto.data.time.time", lambda: NOW.timestamp() + 3600 + 61)
+    second = m.frames("BTC/IDR")
+
+    assert ex.calls["BTC/IDR"] == 2                                  # 1 request inkremental
+    assert ex.last_kwargs["since"] == int((NOW - pd.Timedelta(hours=3)).timestamp() * 1000)
+    assert second["1h"].index[-1] == NOW - pd.Timedelta(hours=1)     # candle baru terpakai
+    assert len(second["1h"]) == 1500                                 # tetap dipotong ke bars_1h
+
+
+def test_incremental_history_falls_back_when_cache_older_than_one_page(monkeypatch):
+    """Cache lebih lama dari kapasitas satu respons (~649 baris): wajib ambil ulang penuh.
+
+    Tanpa fallback ini, gabungan data akan berlubang dan indikator membaca lompatan waktu.
+    """
+    c = cfg()
+    c["trading_market"] = {"candle_cache_seconds": 180}
+    ex = PagedEx({"BTC/IDR": rows(1500)}, page_size=648)
+    m = IndodaxMarket(c, exchange=ex)
+
+    monkeypatch.setattr("botkripto.data.time.time", lambda: NOW.timestamp() + 300)
+    m.frames("BTC/IDR")
+    assert ex.calls["BTC/IDR"] == 3
+
+    monkeypatch.setattr("botkripto.data.time.time", lambda: NOW.timestamp() + 300 + 700 * 3600)
+    m.frames("BTC/IDR")
+    assert ex.calls["BTC/IDR"] == 6               # 3 halaman lagi, bukan 1 request berlubang
+
+
+def test_shared_pacer_is_one_budget_for_trading_and_chat(monkeypatch):
+    """Dua instance bursa (trading + chat) berbagi satu anggaran request 180/menit."""
+    c = cfg()
+    c["trading_market"]["request_interval_ms"] = 350
+    fake = Ex({"BTC/IDR": rows(10)})
+    monkeypatch.setattr("ccxt.indodax", lambda options=None: fake)
+    sleeps = []
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr("botkripto.data.time.monotonic", lambda: 100.0)
+
+    pacer = Pacer()
+    trading = IndodaxMarket(c, pacer=pacer)
+    chat = IndodaxMarket(c, pacer=pacer)
+    for market in (trading, chat, trading, chat):
+        market.tickers()
+
+    assert sleeps == [0.35, 0.35, 0.35]           # 4 request -> 3 jeda; tanpa pacer bersama hanya 2
+
+
+def test_rate_limit_error_slows_pacing_then_recovers(monkeypatch):
+    """429 tidak boleh diabaikan: jeda sementara diperpanjang, lalu dipulihkan bertahap."""
+    c = cfg()
+    c["trading_market"]["request_interval_ms"] = 350
+
+    class RateLimitedEx(Ex):
+        def __init__(self):
+            super().__init__({"BTC/IDR": rows(10)})
+            self.fail = True
+
+        def fetch_tickers(self):
+            if self.fail:
+                self.fail = False
+                raise ccxt.RateLimitExceeded("429 too many requests")
+            return super().fetch_tickers()
+
+    fake = RateLimitedEx()
+    monkeypatch.setattr("ccxt.indodax", lambda options=None: fake)
+    sleeps = []
+    monkeypatch.setattr("botkripto.data.time.sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr("botkripto.data.time.monotonic", lambda: 100.0)
+
+    m = IndodaxMarket(c)
+    with pytest.raises(ccxt.RateLimitExceeded):
+        m.tickers()
+    assert m._interval_factor == 2
+
+    m.tickers()
+    assert sleeps[-1] == 0.70                     # 350 ms x 2
+
+    m._recovery_count = 19
+    m._note_success()
+    assert m._interval_factor == 1                # pulih setelah 20 request sukses
+
+
+def test_open_positions_are_scanned_first(monkeypatch):
+    """Posisi terbuka didahulukan agar candle-nya tidak tertunda antrean pair lain (urutan saja)."""
+    book = {f"P{i}/IDR": rows(400, seed=i + 1) for i in range(30)}
+    bot, ex, notif, store = make(book, candle_pairs_per_cycle=5, min_candles=202)
+    store.open_position(Position("P29/IDR", 1.0, 1000.0, 900.0, 1000.0, 0))
+
+    prices, scan_pairs = bot._market_snapshot()
+
+    assert scan_pairs[0] == "P29/IDR"
+    assert len(scan_pairs) == 6                     # 5 pair pilihan + posisi terbuka
 
 
 # ------------------------------------------------------------------ runner

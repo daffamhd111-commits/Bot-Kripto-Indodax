@@ -1,4 +1,5 @@
 """Data pasar Indodax via ccxt (publik, tanpa kunci) + resample + CSV."""
+import threading
 import time
 import pandas as pd
 
@@ -28,6 +29,10 @@ _CONNECTION_TIMEOUT_NAMES = {"ConnectTimeout", "ConnectTimeoutError", "NetworkEr
 _HISTORY_MAX_PAGES = 4             # paginasi riwayat berlaku untuk semua mode (select/paper/live)
 _CANDLE_CLOSE_GRACE_SECONDS = 60   # beri waktu bursa menerbitkan candle 1 jam yang baru saja tutup
 # Backoff eksponensial: faktor perkalian jeda setelah setiap kegagalan transient berturut-turut.
+_RATE_LIMIT_NAMES = {"RateLimitExceeded", "DDoSProtection"}
+_RATE_RECOVERY_REQUESTS = 20       # jumlah request sukses sebelum jeda yang diperpanjang dipulihkan
+_RATE_MAX_FACTOR = 8               # jeda maksimum 8x base (350 ms -> 2,8 dtk) saat kena 429 berturut-turut
+_HISTORY_PAGE_ROWS = 649           # satu respons history_v2 dipotong ~649 candle 1 jam (diukur 2026-12-13)
 _BACKOFF_MULTIPLIER = 2.0
 _BACKOFF_MAX_SECONDS = 900.0       # jeda maksimal 15 menit
 # Toleransi candle usang: gunakan candle terakhir yang masih valid jika data baru belum tersedia
@@ -71,15 +76,41 @@ def closed_only(df: pd.DataFrame, hours: int, now: pd.Timestamp | None = None) -
     return df[df.index + pd.Timedelta(hours=hours) <= now]
 
 
+class Pacer:
+    """Jeda antar-request publik yang dapat dipakai bersama beberapa IndodaxMarket.
+
+    Bot membuat instance bursa terpisah untuk trading dan chat. Tanpa pacer bersama,
+    keduanya menjalankan jeda masing-masing sehingga laju gabungan bisa melewati batas
+    resmi 180 permintaan/menit (Public-RestAPI.md). Satu pacer = satu anggaran request.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._last = 0.0
+
+    def wait(self, interval_ms: int) -> None:
+        if interval_ms <= 0:
+            return
+        with self._lock:
+            now = time.monotonic()
+            wait = interval_ms / 1000.0 - (now - self._last)
+            if wait > 0:
+                time.sleep(wait)
+                now = time.monotonic()
+            self._last = now
+
+
 class IndodaxMarket:
-    def __init__(self, cfg, exchange=None):
+    def __init__(self, cfg, exchange=None, pacer=None):
         self.cfg = cfg
         self.hours = cfg["timeframe_hours"]
         tm = cfg.get("trading_market", {})
         self._candle_ttl = float(tm.get("candle_cache_seconds", 180))
         self._request_interval_ms = int(tm.get("request_interval_ms", 0) or 0)
         self._owns_exchange = exchange is None
-        self._last_request_at = 0.0
+        self._pacer = pacer if pacer is not None else Pacer()
+        self._interval_factor = 1          # dinaikkan sementara saat rate limit, lalu dipulihkan
+        self._recovery_count = 0
         if exchange is None:
             import ccxt
             # Pacing diatur sendiri oleh _fetch_public. Rate limiter ccxt dimatikan karena
@@ -152,29 +183,46 @@ class IndodaxMarket:
 
         Hanya berlaku untuk bursa yang dibuat sendiri (bukan bursa tiruan di uji).
         Dengan 350 ms, laju maksimum ~171 permintaan/menit, di bawah batas resmi 180/menit.
+        Saat rate limit terdeteksi, jeda sementara dikalikan (maksimum 8x) lalu dipulihkan.
         """
         if not self._owns_exchange or self._request_interval_ms <= 0:
             return
-        wait = self._request_interval_ms / 1000.0 - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request_at = time.monotonic()
+        self._pacer.wait(self._request_interval_ms * self._interval_factor)
+
+    def _note_rate_limit(self) -> None:
+        """Rate limit berarti anggaran request bersama sudah terlampaui: perlambat sementara."""
+        self._interval_factor = min(self._interval_factor * 2, _RATE_MAX_FACTOR)
+        self._recovery_count = 0
+
+    def _note_success(self) -> None:
+        """Setelah cukup banyak request sukses, kembalikan jeda ke nilai config secara bertahap."""
+        if self._interval_factor <= 1:
+            return
+        self._recovery_count += 1
+        if self._recovery_count >= _RATE_RECOVERY_REQUESTS:
+            self._interval_factor //= 2
+            self._recovery_count = 0
 
     def _fetch_public(self, method, *args, **kwargs):
         """Retry satu kali hanya untuk timeout koneksi pada mode paper; bukan untuk rate limit."""
         for attempt in range(2):
             self._pace()
             try:
-                return method(*args, **kwargs)
+                result = method(*args, **kwargs)
             except Exception as exc:
                 names = {cls.__name__ for cls in type(exc).__mro__}
+                if names & _RATE_LIMIT_NAMES:
+                    self._note_rate_limit()
                 retryable = (
                     bool(names & _CONNECTION_TIMEOUT_NAMES)
-                    and not bool(names & {"RateLimitExceeded", "DDoSProtection"})
+                    and not bool(names & _RATE_LIMIT_NAMES)
                 ) or isinstance(exc, (TimeoutError, ConnectionError))
                 if attempt or self.cfg.get("mode") != "paper" or not retryable:
                     raise
                 time.sleep(0.25)
+            else:
+                self._note_success()
+                return result
 
     def _fetch_ohlcv_history(self, pair: str, bars_1h: int) -> list:
         rows = self._fetch_public(self.ex.fetch_ohlcv, pair, "1h", limit=bars_1h)
@@ -213,6 +261,32 @@ class IndodaxMarket:
             pages += 1
         return [by_timestamp[ts] for ts in sorted(by_timestamp)[-bars_1h:]]
 
+    def _fetch_incremental(self, pair: str, bars_1h: int, old: pd.DataFrame) -> list | None:
+        """Ambil hanya candle baru sejak cache terakhir (1 request/pair/jam, bukan 3).
+
+        Satu respons `history_v2` dipotong ~649 baris. Bila cache sudah lebih lama dari itu,
+        kembalikan None agar pemanggil mengambil ulang penuh dengan paginasi (tidak ada lubang data).
+        Candle terakhir ikut diminta ulang supaya revisi bursa pada candle yang baru tutup terpakai.
+        """
+        last_ms = int(old.index[-1].timestamp() * 1000)
+        gap_hours = (time.time() * 1000 - last_ms) / 3_600_000
+        if gap_hours > _HISTORY_PAGE_ROWS - 60:
+            return None
+        floor_ms = last_ms - 3_600_000
+        rows = self._fetch_public(self.ex.fetch_ohlcv, pair, "1h", since=floor_ms, limit=bars_1h)
+        if not rows:
+            return None
+        merged = {
+            int(ts.timestamp() * 1000): [int(ts.timestamp() * 1000), float(r["open"]), float(r["high"]),
+                                         float(r["low"]), float(r["close"]), float(r["volume"])]
+            for ts, r in old.iterrows()
+        }
+        for row in rows:
+            ts = int(row[0])
+            if ts >= floor_ms:
+                merged[ts] = row
+        return [merged[ts] for ts in sorted(merged)[-bars_1h:]]
+
     def _cache_deadline(self, raw: pd.DataFrame) -> float:
         """TTL minimum dari config, diperpanjang sampai candle 1 jam berikutnya selama data sudah segar."""
         now = time.time()
@@ -232,12 +306,16 @@ class IndodaxMarket:
         if left > 0:
             kind, reason = self._fail_until[pair][1], self._fail_until[pair][2]
             raise PairCooldown(pair, kind, f"{pair} dijeda {left:.0f} dtk ({reason})")
-        if self._candle_ttl > 0:
-            hit = self._candle_cache.get((pair, bars_1h))
-            if hit and time.time() < hit[0]:
-                return hit[1]
+        hit = self._candle_cache.get((pair, bars_1h)) if self._candle_ttl > 0 else None
+        if hit and time.time() < hit[0]:
+            return hit[1]
+        old = hit[1] if hit else None
         try:
-            rows = self._fetch_ohlcv_history(pair, bars_1h)
+            rows = None
+            if old is not None and not old.empty:
+                rows = self._fetch_incremental(pair, bars_1h, old)
+            if rows is None:
+                rows = self._fetch_ohlcv_history(pair, bars_1h)
         except Exception as exc:
             kind = classify_fetch_error(exc)
             self._remember_failure(pair, kind, f"{type(exc).__name__}")

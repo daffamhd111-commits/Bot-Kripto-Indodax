@@ -315,6 +315,9 @@ class Bot:
                 prices[position.pair] = price
             if position.pair not in selected:
                 selected.append(position.pair)
+        # Posisi terbuka didahulukan: data candle-nya tidak tertunda oleh antrean pair lain
+        # (urutan saja; keputusan, ambang, dan pagar risiko tidak berubah).
+        selected.sort(key=lambda pair: pair not in held)
         return prices, selected
 
     def exit_position(self, pair, price, reason, fraction: float = 1.0):

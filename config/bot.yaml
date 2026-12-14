@@ -14,7 +14,8 @@ trading_market:
   min_candles: 202                  # = strategy.regime + 2; kurang dari ini pair dilewati (bukan error)
   candle_cache_seconds: 180         # TTL minimum; cache candle 1 jam diperpanjang otomatis sampai candle berikutnya bila data segar
   # Rate limit publik resmi (Public-RestAPI.md): 180 permintaan/menit = 333 ms. 350 ms = ~171/menit, ada margin.
-  # history_v2 memotong satu respons di ~649 candle 1 jam (diukur 2026-12-13); paginasi menutup sisanya.
+  # Satu pacer dipakai bersama trading+chat; saat 429 jeda otomatis naik sementara (maks 8x) lalu pulih.
+  # history_v2 memotong satu respons di ~649 candle 1 jam (diukur 2026-12-13); pembaruan jam berikutnya 1 request/pair.
   request_interval_ms: 350
   no_data_cooldown_seconds: 3600    # pair tanpa candle dicoba lagi setelah jeda ini (cache negatif)
   transient_cooldown_seconds: 120   # gangguan jaringan / rate limit

@@ -16,7 +16,7 @@ def build_live_broker(cfg):
 
 def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mode_selection_pending=False):
     from .store import Store
-    from .data import IndodaxMarket
+    from .data import IndodaxMarket, Pacer
     from .broker import PaperBroker
     from .risk import RiskManager
     from .ai import Analyst
@@ -26,12 +26,14 @@ def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mo
     broker = build_live_broker(cfg) if live else PaperBroker(cfg)
     from .runner import Bot
     ttl = cfg.get("chat_market", {}).get("context_cache_seconds", 300)
-    return Bot(cfg, store, IndodaxMarket(cfg), broker, RiskManager(cfg, store), Analyst(cfg), Notifier(),
+    pacer = Pacer()      # satu anggaran request: trading + chat tidak boleh menggandakan laju 180/menit
+    return Bot(cfg, store, IndodaxMarket(cfg, pacer=pacer), broker, RiskManager(cfg, store), Analyst(cfg),
+               Notifier(),
                lambda: gather(cfg), live_broker_factory=lambda: build_live_broker(cfg),
                allow_telegram_live=allow_telegram_live,
                i_understand=i_understand,
                mode_selection_pending=mode_selection_pending,
-               chat_market=IndodaxMarket(cfg), chat_ctx_fn=lambda: gather(cfg, ttl=ttl),
+               chat_market=IndodaxMarket(cfg, pacer=pacer), chat_ctx_fn=lambda: gather(cfg, ttl=ttl),
                chat_async=True, panel_async=True, paper_broker_factory=lambda: PaperBroker(cfg))
 
 

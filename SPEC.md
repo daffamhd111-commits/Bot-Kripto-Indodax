@@ -175,6 +175,8 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | OP-9a | Soft halt + auto-recovery: gagal snapshot berulang → soft halt (entri OFF) + coba ulang otomatis; baru HALT permanen bila retries habis. Pulih otomatis saat data berhasil kembali. |
 | OP-9b | Exponential backoff per pair pada transient error; deteksi celah (gap/volume/volatil) sebagai penanda opportunity tanpa mengubah pagu risiko. |
 | OP-9c | Riwayat candle dipaginasi di **semua mode** (`select`/`paper`/`live`). Satu respons `history_v2` dipotong server di ~649 candle 1 jam; tanpa paginasi hanya ada ~162 candle 4 jam (< `min_candles`) sehingga tidak ada pair yang bisa dipindai. Pacing request diatur `IndodaxMarket._pace`, bukan rate limiter ccxt (ccxt membebankan endpoint ini 5 unit). |
+| OP-9d | Satu `Pacer` dipakai bersama bursa trading dan chat agar laju gabungan tidak melewati 180 permintaan/menit. Saat `RateLimitExceeded`, jeda sementara dikalikan 2 (maks 8x) lalu dipulihkan setelah 20 request sukses; tidak ada keputusan trading yang diubah. |
+| OP-9e | Setelah riwayat penuh ter-cache, pembaruan jam berikutnya memakai fetch inkremental (`since` = candle terakhir − 1 jam) = 1 request/pair, bukan 3 halaman; bila cache lebih lama dari kapasitas satu respons, bot mengambil ulang penuh agar data tidak berlubang. |
 
 ## 14. Evaluasi dan rollout (EV)
 

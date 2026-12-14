@@ -71,10 +71,12 @@ Bot akan meminta pemilihan mode saat pertama kali dijalankan (mode default di `c
 
 Saat pemindaian, data candle trading di-cache sampai candle 1 jam berikutnya (minimum
 `trading_market.candle_cache_seconds`) dan request publik diberi jeda `trading_market.request_interval_ms`
-(350 ms ≈ 171 permintaan/menit, di bawah batas resmi 180/menit). Riwayat candle dipaginasi otomatis karena satu
-respons `history_v2` dipotong server di sekitar 649 candle 1 jam. Ini mengurangi burst request yang dapat memicu
-`429`/`NetworkError`, tetapi bukan jaminan bebas gangguan; kegagalan snapshot pasar berulang tetap membuat bot `HALT`
-dengan detail error terakhir yang tersimpan.
+(350 ms ≈ 171 permintaan/menit, di bawah batas resmi 180/menit). Satu `Pacer` dipakai bersama jalur trading dan chat
+agar laju gabungan tidak berlipat; saat Indodax membalas `429`, jeda diperpanjang sementara lalu dipulihkan otomatis.
+Pembaruan tiap jam memakai fetch inkremental (1 request/pair, bukan 3 halaman), sedangkan riwayat penuh dipaginasi
+otomatis karena satu respons `history_v2` dipotong server di sekitar 649 candle 1 jam. Ini mengurangi burst request
+yang dapat memicu `429`/`NetworkError`, tetapi bukan jaminan bebas gangguan; kegagalan snapshot pasar berulang tetap
+membuat bot `HALT` dengan detail error terakhir yang tersimpan.
 
 Saat pemindaian, Telegram memberi ringkasan bila tidak ada kandidat dan melaporkan keputusan Parlemen untuk kandidat
 yang dibahas. Pesan BUY adalah rekomendasi/keputusan sidang, bukan bukti order; pesan status membedakan bila order paper

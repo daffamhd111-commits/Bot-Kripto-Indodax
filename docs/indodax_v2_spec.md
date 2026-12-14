@@ -57,6 +57,16 @@ Dokumen ini mengunci fakta teknis dari repositori resmi [`btcid/indodax-official
     jadi bot tidak memakainya.
 - `config/bot.yaml` memakai `trading_market.request_interval_ms: 350` (~171 permintaan/menit) agar berada di bawah
   batas resmi 180/menit dengan margin. Naikkan bila log masih menunjukkan `429`/`NetworkError`.
+- **Satu anggaran request** (`data.Pacer`): instance bursa untuk trading dan chat dibuat terpisah, jadi keduanya
+  **berbagi satu pacer**. Tanpa ini laju gabungan bisa mencapai ~342/menit (melampaui 180/menit). Saat `RateLimitExceeded`
+  terdeteksi, jeda sementara dikalikan 2 (maksimum 8x = 2,8 dtk) lalu dipulihkan setelah 20 request sukses.
+- **Tidak ada endpoint candle di TAPI v2 publik**: daftar resmi `INDODAX-TradeAPI-2-Public.md` hanya memuat
+  `depth`, `trades`, `ticker/24hr`, `ticker/price`, `ticker/bookTicker`. Karena itu candle tetap lewat
+  `history_v2` V1 dan batas **180/menit** yang mengikat; batas 300/menit V2 tidak dapat dipakai untuk candle.
+- **Ambil inkremental** (sejak 2026-12-13): setelah cache berisi riwayat penuh, pembaruan tiap jam hanya meminta
+  candle baru (`since` = candle terakhir − 1 jam) = **1 request/pair/jam**, bukan 3 halaman. Bila cache lebih lama
+  dari kapasitas satu respons (~589 jam), bot mengambil ulang penuh agar data tidak berlubang. Hasil gabungan sama
+  dengan pengambilan penuh (diuji).
 - **Uji burst 2026-12-13** (BACA-SAJA, `scripts/probe_rate_limit.py`): 12 permintaan berurutan tanpa jeda ke
   `history_v2` semuanya `200` (median ~102 ms), tanpa header rate limit dan tanpa `429`; 8 permintaan dengan jeda
   250 ms juga semuanya `200`. Artinya server tidak menolak burst pendek, tetapi batas 180/menit tetap mengikat dan
