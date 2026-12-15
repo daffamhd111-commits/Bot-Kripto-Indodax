@@ -7,6 +7,7 @@ statistik setup. Setiap penolakan dicatat dengan alasannya agar terlihat mengapa
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import pandas as pd
 
@@ -17,7 +18,7 @@ from .strategies import candidates_for_regime
 
 @dataclass
 class ScanResult:
-    candidates: list = field(default_factory=list)
+    candidates: list[dict] = field(default_factory=list)
     rejections: dict = field(default_factory=dict)
     examples: dict = field(default_factory=dict)
 
@@ -166,13 +167,19 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
                 result.reject("konsensus_metode_kurang", pair)
                 continue
             entry = float(prices.get(pair) or sig.price)
+            if sig.target_1 is None:
+                result.reject("target_tidak_tersedia", pair)
+                continue
             rr = guard.reward_risk(entry, sig.stop_price, sig.target_1, rt)
+            if rr is None:
+                result.reject("rr_tidak_tersedia", pair)
+                continue
             if not guard.check_rr(rr, "entry", r).ok:
                 result.reject("rr_bersih_kurang", pair)
                 continue
             stats = stats_fn(sig.strategy) if stats_fn else None
             sample_ok = bool(stats and stats.get("n", 0) >= min_sample)
-            if sample_ok and stats["expectancy"] <= 0:
+            if sample_ok and stats is not None and stats["expectancy"] <= 0:
                 result.reject("ekspektasi_negatif", pair)
                 continue
             # --- Slippage dari kedalaman order book untuk ukuran order sebenarnya ---
@@ -184,7 +191,7 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
                 if not guard.check_rr(rr, "entry", r).ok:
                     result.reject("slippage_terlalu_besar", pair)
                     continue
-            score = _score(feat, rr, rank.get(pair), exhaustion, stats["expectancy"] if sample_ok else None)
+            score = _score(feat, rr, rank.get(pair), exhaustion, stats.get("expectancy") if stats else None)
             cand = {"pair": pair, "df": df, "price": entry, "signal": sig, "strategy": sig.strategy, "rr": round(rr, 3),
                     "regime": regime, "exhaustion": exhaustion, "anomaly": anomaly, "sample_ok": sample_ok,
                     "stats": stats, "liquidity": liq, "mtf": ctx["mtf"], "method_evidence": evidence,
@@ -199,7 +206,9 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
                                 "sampel_statistik": "cukup" if sample_ok else "kurang (ukuran minimum)",
                                 "premium_pct": prem_val,
                                 "slippage_est_pct": slippage_est}}
-            if best is None or score > best["metrics"]["score"]:
+            if best is None:
+                best = cand
+            elif score > cast(dict, best)["metrics"]["score"]:
                 best = cand
         if best is not None:
             result.candidates.append(best)
