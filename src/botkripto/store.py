@@ -16,6 +16,25 @@ class Position:
     ts: float
 
 
+SCHEMA_VERSION = 1
+
+# Migrasi berversi: setiap entri hanya dijalankan sekali, dari versi (indeks) ke versi berikutnya.
+# Tambahkan skrip baru di akhir daftar dan naikkan SCHEMA_VERSION. Jangan mengubah entri lama.
+_MIGRATIONS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE IF NOT EXISTS positions(pair TEXT PRIMARY KEY, qty REAL, entry_price REAL,
+        stop_price REAL, cost_idr REAL, ts REAL);
+    CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, day TEXT,
+        pair TEXT, side TEXT, price REAL, qty REAL, fee_idr REAL, pnl_idr REAL, reason TEXT);
+    CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL,
+        pair TEXT, kind TEXT, payload TEXT);
+    CREATE INDEX IF NOT EXISTS idx_decisions_ts ON decisions(ts);
+    CREATE INDEX IF NOT EXISTS idx_decisions_kind ON decisions(kind, id DESC);
+    """,
+)
+
+
 class Store:
     def __init__(self, path: str = ":memory:"):
         # SQLite dapat membuat berkas DB, tetapi tidak membuat folder induknya.
@@ -23,18 +42,22 @@ class Store:
         if path != ":memory:" and not path.startswith("file:"):
             Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path)
-        self.db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
-            CREATE TABLE IF NOT EXISTS positions(pair TEXT PRIMARY KEY, qty REAL, entry_price REAL,
-                stop_price REAL, cost_idr REAL, ts REAL);
-            CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, day TEXT,
-                pair TEXT, side TEXT, price REAL, qty REAL, fee_idr REAL, pnl_idr REAL, reason TEXT);
-            CREATE TABLE IF NOT EXISTS decisions(id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL,
-                pair TEXT, kind TEXT, payload TEXT);
-            """
-        )
-        self.db.commit()
+        self.migrate()
+
+    def migrate(self) -> int:
+        """Terapkan migrasi yang belum pernah dijalankan; idempoten dan aman untuk DB lama."""
+        current = int(self.db.execute("PRAGMA user_version").fetchone()[0])
+        if current > SCHEMA_VERSION:
+            raise RuntimeError(f"database versi {current} lebih baru dari aplikasi ({SCHEMA_VERSION}); "
+                               "jangan turunkan versi aplikasi, pulihkan backup yang sesuai")
+        for version in range(current, SCHEMA_VERSION):
+            self.db.executescript(_MIGRATIONS[version])
+            self.db.execute(f"PRAGMA user_version = {version + 1}")
+            self.db.commit()
+        return SCHEMA_VERSION
+
+    def schema_version(self) -> int:
+        return int(self.db.execute("PRAGMA user_version").fetchone()[0])
 
     # --- kv
     def get(self, key, default=None):
