@@ -45,7 +45,7 @@ class TradeJournal:
     def write(store, ts: float, pair: str, strategy: str, pnl_idr: float, fee_idr: float, reason: str,
               ret_pct: float, r: float) -> None:
         store.log(pair, "journal", {"ts": ts, "strategy": strategy, "pnl_idr": round(pnl_idr, 2), "fee_idr": round(fee_idr, 2),
-                                    "reason": str(reason)[:120], "ret_pct": round(ret_pct, 4), "r": round(r, 4)})
+                                    "reason": reason[:120], "ret_pct": round(ret_pct, 4), "r": round(r, 4)})
 
     # ---------- statistik ----------
     def strategy_stats(self, strategy: str, window: int = 20) -> dict:

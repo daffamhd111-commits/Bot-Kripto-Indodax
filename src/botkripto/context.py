@@ -27,7 +27,7 @@ def _number_or_none(value):
 
 def coingecko_top_markets(limit: int = 100, timeout: int = 10) -> dict:
     """Snapshot top assets by market cap; cached briefly to respect public API limits."""
-    limit = min(max(int(limit), 1), 100)
+    limit = min(max(limit, 1), 100)
     cached = _cg_market_cache.get(limit)
     if cached and time.monotonic() - cached[0] < _CG_CACHE_TTL:
         return deepcopy(cached[1])
@@ -112,10 +112,11 @@ def coingecko_coin_lookup(query: str, timeout: int = 10) -> dict:
             coin for coin in _coingecko_search(term, timeout)
             if coin["symbol"].lower() == term or coin["name"].strip().lower() == term
         ]
-        matches.sort(
-            key=lambda coin: _number_or_none(coin["market_cap_rank"])
-            if _number_or_none(coin["market_cap_rank"]) is not None else float("inf")
-        )
+        def _coin_sort_key(coin):
+            rank = _number_or_none(coin["market_cap_rank"])
+            return rank if rank is not None else float("inf")
+
+        matches.sort(key=_coin_sort_key)
         matches = matches[:5]
         if not matches:
             return {"source": "CoinGecko", "query": term, "matches": []}
@@ -229,7 +230,7 @@ def filter_news(items, n, now, ok=1, fail=0) -> dict:
             "feeds_ok": ok, "feeds_failed": fail}
 
 
-_gather_cache = {"ts": 0.0, "value": None}
+_gather_cache: dict = {"ts": 0.0, "value": None}
 
 
 def gather(cfg: dict, ttl: float = 0) -> dict:
