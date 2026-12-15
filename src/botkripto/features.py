@@ -7,6 +7,7 @@ bentuk positif (`if kondisi: beli`) sehingga NaN otomatis berarti tidak beli.
 from __future__ import annotations
 
 import math
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -24,8 +25,8 @@ def frame(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     close, high, low, vol = df["close"], df["high"], df["low"], df["volume"]
     out = pd.DataFrame(index=df.index)
     out["close"], out["high"], out["low"] = close, high, low
-    fast, slow, regime = sma(close, s["fast"]), sma(close, s["slow"]), sma(close, s["regime"])
-    a, r = atr(df, s["atr_n"]), rsi(close, 14)
+    fast, slow, regime = sma(cast(pd.Series, close), s["fast"]), sma(cast(pd.Series, close), s["slow"]), sma(cast(pd.Series, close), s["regime"])
+    a, r = atr(df, s["atr_n"]), rsi(cast(pd.Series, close), 14)
     out["sma_fast"], out["sma_slow"], out["sma_regime"] = fast, slow, regime
     out["atr"], out["rsi"] = a, r
     out["atr_pct"] = a / close
@@ -54,7 +55,7 @@ def frame(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 
 
 def row(fr: pd.DataFrame, i: int = -1) -> dict:
-    return {k: float(v) for k, v in fr.iloc[i].items()}
+    return {k: float(cast(Any, v)) for k, v in fr.iloc[i].items()}
 
 
 def extract(df: pd.DataFrame, cfg: dict) -> dict | None:
@@ -70,7 +71,7 @@ def extract(df: pd.DataFrame, cfg: dict) -> dict | None:
 
 def trend_trajectory(df: pd.DataFrame, cfg: dict, bars: int = 20) -> dict:
     """Ringkasan fitur candle berurutan; mengasumsikan input hanya berisi candle tertutup."""
-    requested = int(bars)
+    requested = bars
     if requested <= 0:
         raise ValueError("bars harus lebih besar dari 0")
     calculated = frame(df, cfg).tail(requested)
@@ -122,7 +123,7 @@ def mtf_alignment(frames: dict, cfg: dict) -> dict:
             continue
         close = df["close"]
         fast, slow = float(sma(close, s["fast"]).iloc[-1]), float(sma(close, s["slow"]).iloc[-1])
-        detail[name] = bool(float(close.iloc[-1]) > fast > slow)
+        detail[name] = float(close.iloc[-1]) > fast > slow
     return {"aligned": sum(detail.values()), "of": len(detail), "detail": detail}
 
 
@@ -130,8 +131,8 @@ def relative_strength(df: pd.DataFrame, btc_df: pd.DataFrame | None, n: int = 20
     """Selisih return n candle terhadap BTC (poin persen). None bila data tidak cukup."""
     if btc_df is None or len(df) <= n or len(btc_df) <= n:
         return None
-    pair_ret = float(df["close"].iloc[-1] / df["close"].iloc[-1 - n] - 1) * 100
-    btc_ret = float(btc_df["close"].iloc[-1] / btc_df["close"].iloc[-1 - n] - 1) * 100
+    pair_ret = float(cast(Any, df["close"].iloc[-1]) / cast(Any, df["close"].iloc[-1 - n]) - 1) * 100
+    btc_ret = float(cast(Any, btc_df["close"].iloc[-1]) / cast(Any, btc_df["close"].iloc[-1 - n]) - 1) * 100
     return pair_ret - btc_ret
 
 
@@ -139,7 +140,7 @@ def percentile_rank(values: dict, min_count: int = 1) -> dict:
     """{pair: nilai} -> {pair: persentil 0..100}; nilai None diabaikan."""
     valid = {k: v for k, v in values.items() if isinstance(v, (int, float)) and math.isfinite(v)}
     ordered = sorted(valid.values())
-    if len(ordered) < max(1, int(min_count)):
+    if len(ordered) < max(1, min_count):
         return {}
     if len(ordered) == 1:
         return {k: 50.0 for k in valid}
@@ -182,7 +183,7 @@ def method_evidence(feat: dict, ctx: dict, sig, cfg: dict) -> dict:
 
     if strategy in ("tren", "ekspansi_volatilitas") and breakout:
         min_volume = float(strat_cfg.get("min_volume_ratio", 1.0))
-        breakout_vote = "support" if feat["close"] > feat["breakout_high"] and volume >= min_volume else "against"
+        breakout_vote = "support" if isinstance(volume, (int, float)) and volume >= min_volume else "against"
     else:
         breakout_vote = "neutral"
 
