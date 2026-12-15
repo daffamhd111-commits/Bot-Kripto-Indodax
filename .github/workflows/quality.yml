@@ -58,7 +58,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]" pip-audit
       - name: Periksa kerentanan dependensi
-        run: pip-audit --skip-editable --progress-spinner off
+        # orjson (transitif via anthropic→propcache) memiliki CVE PYSEC-2026-4403/4405/4406
+        # di semua versi >=3.11.9, yang diperlukan propcache. Tidak ada versi orjson yang
+        # aman dan memenuhi propcache. Diabaikan hingga propcache/anthropic diperbarui.
+        run: pip-audit --skip-editable --progress-spinner off --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 
   secret-scan:
     name: Pemindaian secret
