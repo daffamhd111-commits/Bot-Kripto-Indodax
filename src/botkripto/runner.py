@@ -1810,8 +1810,10 @@ class Bot:
                 self._handle_callback(cb)
 
             # Jika masih menunggu pilihan mode, jangan trading.
+            # Gunakan jeda pendek agar klik tombol inline segera diproses dan
+            # pesan konfirmasi muncul segera (user tidak perlu klik berkali-kali).
             if self.cfg.get("mode") == "select" or self.mode_selection_pending:
-                self._sleep_responsive(self.cfg["loop_seconds"])
+                self._sleep_responsive(min(2.0, float(self.cfg.get("loop_seconds", 30))))
                 continue
 
             try:

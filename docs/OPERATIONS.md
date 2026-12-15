@@ -23,7 +23,7 @@ Lokal:
 .\.venv\Scripts\python.exe -m compileall -q src
 .\.venv\Scripts\pyrefly.exe check src\botkripto\adapters src\botkripto\ai_panel src\botkripto\execution src\botkripto\risk_engine src\botkripto\observability.py src\botkripto\config_validation.py src\botkripto\health.py src\botkripto\operations.py src\botkripto\runner.py
 .\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m pip_audit --skip-editable
+pip-audit --skip-editable
 ```
 
 Pyrefly saat ini menjadi gerbang wajib pada batas antarlapisan dan modul operasi baru. Modul lain masih memiliki
@@ -67,6 +67,16 @@ Buat backup SQLite konsisten; perintah memverifikasi integritas dan menolak meni
 
 Backup berada di `data\backups\` dan tidak masuk Git.
 
+**Backup offsite:** salin berkas backup ke lokasi lain (komputer lain, penyimpanan cloud, atau drive eksternal)
+secara berkala. Backup lokal di mesin yang sama tidak melindungi dari kehilangan mesin, korupsi sistem, atau
+kehilangan fisik. Contoh:
+
+```powershell
+# Salin backup terbaru ke drive eksternal atau lokasi lain
+Copy-Item -Path data\backups\bot-*.db -Destination D:\Backup\BotKripto\ -Force
+# atau unggah ke penyimpanan cloud sesuai kebijakan organisasi
+```
+
 Restore hanya menyalin backup tervalidasi ke target setelah konfirmasi:
 
 ```powershell
@@ -87,7 +97,30 @@ Retensi audit (hanya `decisions`; trade dan posisi tidak dihapus):
 Skema SQLite memakai `PRAGMA user_version`. Jangan menurunkan versi aplikasi terhadap database yang lebih baru; pulihkan
 backup yang sesuai.
 
-## 5. Health check dan container
+## 5. Rotasi secret dan keamanan
+
+Rahasia (Telegram bot token, kunci API Indodax) tetap di `.env` yang **tidak boleh dibaca, dicetak, dicopy, atau
+di-commit**. Untuk rotasi secret:
+
+1. Buat kunci/token baru di penyedia (Telegram Bot Father, Indodax API).
+2. Perbarui `.env` dengan nilai baru (jangan edit file yang sudah di-commit).
+3. Mulai ulang bot agar membaca secret baru.
+4. Cabut kunci/token lama di penyedia setelah memastikan bot berjalan dengan yang baru.
+5. Jangan pernah menuliskan secret ke log, pesan Telegram, error, atau commit.
+
+## 6. Monitoring terpusat (batas)
+
+Bot ini mencatat log JSON terstruktur ke stderr dengan `correlation_id` dan metrik lokal (`data/heartbeat.json`).
+**Belum ada backend monitoring terpusat** (mis. Prometheus, Grafana, atau Elastic). Untuk produksi, disarankan:
+
+- Mengumpulkan log JSON dari stderr ke sistem logging terpusat organisasi.
+- Memantau file `data/heartbeat.json` secara berkala (bila tidak diperbarui, bot mungkin mati).
+- Menggunakan health check container (`health --require-heartbeat`) sebagai probe監 external.
+- Memberitahu operator jika status health `degraded` atau `unhealthy` berlanjut lebih dari beberapa menit.
+
+Ini adalah batas jujur yang tetap tercatat; tidak ada jaminan monitoring otomatis tanpa penambahan infrastruktur.
+
+## 7. Health check dan container
 
 ```powershell
 .\.venv\Scripts\python.exe -m botkripto health
@@ -110,7 +143,7 @@ docker run --rm -v ${PWD}/data:/app/data -v ${PWD}/logs:/app/logs botkripto:loca
 
 Image berjalan non-root, memakai `BOT_ENV=production`, dan health check `health --require-heartbeat`.
 
-## 6. Service Windows
+## 8. Service Windows
 
 ```powershell
 # PowerShell sebagai Administrator
@@ -125,7 +158,7 @@ Get-Service -Name BotKripto
 Service berjalan manual-start dan memakai mode dari config (default paper/select). Live tidak diaktifkan otomatis dan
 tetap memerlukan `--i-understand` manual.
 
-## 7. Insiden
+## 9. Insiden
 
 1. Jika heartbeat basi atau proses mati, jangan menganggap stop loss masih aktif; periksa posisi dan order secara manual.
 2. Buat atau pertahankan `data\KILL` untuk menghentikan dan mencoba menutup posisi saat proses masih berjalan.
@@ -133,7 +166,7 @@ tetap memerlukan `--i-understand` manual.
 4. Simpan log dan backup untuk audit; log yang keluar harus melalui redaksi keamanan.
 5. Bila AI/data bermasalah berulang, jangan menurunkan pagar risiko. Matikan entri (`/stop` atau HALT) dan investigasi.
 
-## 8. Rollback rilis
+## 10. Rollback rilis
 
 1. Hentikan bot (service/container) dan buat backup database.
 2. Simpan image/commit versi saat ini; checkout versi sebelumnya yang sudah lulus uji.
@@ -141,8 +174,13 @@ tetap memerlukan `--i-understand` manual.
 4. Jalankan `pytest`, `validate-config`, lalu `health`. Periksa posisi/order di bursa sebelum `/start`.
 5. Catat alasan rollback, versi, waktu, dan hasil pemeriksaan.
 
-## 9. Batas yang jujur
+## 11. Batas yang jujur
 
-Backup lokal tidak menggantikan backup offsite, rotasi secret, monitoring terpusat, atau pengujian restore berkala.
-Image/service/health check belum dijalankan pada infrastruktur pemilik. Tidak ada jaminan bebas kerugian; batas
-Rp50.000 adalah target desain yang dapat terlampaui oleh gap harga, laptop mati, atau internet putus.
+Panduan backup offsite (section 4), rotasi secret (section 5), dan monitoring terpusat (section 6)
+sudah didokumentasikan, tetapi belum diimplementasikan otomatis dalam bot. Operator wajib melakukan
+backup offsite secara manual, merotasi secret sesuai kebijakan, dan memantau health check secara berkala.
+
+Image/service/health check belum dijalankan pada infrastruktur pemilik. Sebelum deploy ke produksi,
+pemilik wajib membangun image, menjalankan container/service di lingkungan target, dan memverifikasi
+health check lolos. Tidak ada jaminan bebas kerugian; batas Rp50.000 adalah target desain yang dapat
+terlampaui oleh gap harga, laptop mati, atau internet putus.

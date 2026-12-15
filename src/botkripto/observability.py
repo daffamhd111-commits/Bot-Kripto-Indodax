@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Generator, Iterator
 
 from . import security
 
@@ -38,7 +38,7 @@ def set_correlation_id(correlation_id: str | None = None) -> str:
 
 
 @contextmanager
-def correlation_scope(correlation_id: str | None = None) -> Iterator[str]:
+def correlation_scope(correlation_id: str | None = None) -> Generator[str, None, None]:
     token = _correlation.set(correlation_id or new_correlation_id())
     try:
         yield _correlation.get()
@@ -81,7 +81,7 @@ def structured_log(event: str, level: str = "info", **fields: Any) -> None:
         "event": event,
         "correlation_id": current_correlation_id() or None,
     }
-    record.update({str(k): _clean(v, str(k)) for k, v in fields.items()})
+    record.update({k: _clean(v, k) for k, v in fields.items()})
     try:
         sys.stderr.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         sys.stderr.flush()
@@ -150,7 +150,7 @@ def record_risk(unrealized_idr: float, hard_limit_idr: float, open_positions: in
                 free_cash_idr: float | None = None) -> None:
     METRICS.set("risk.unrealized_idr", round(float(unrealized_idr), 2))
     METRICS.set("risk.hard_limit_idr", round(float(hard_limit_idr), 2))
-    METRICS.set("risk.open_positions", int(open_positions))
+    METRICS.set("risk.open_positions", open_positions)
     if hard_limit_idr > 0:
         METRICS.set("risk.used_pct", round(abs(float(unrealized_idr)) / float(hard_limit_idr) * 100, 3))
     if free_cash_idr is not None:

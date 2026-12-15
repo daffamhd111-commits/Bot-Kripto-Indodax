@@ -130,5 +130,5 @@ class Store:
     def decisions(self, kind: str, limit: int = 200) -> list:
         """Baca log audit terbaru berdasarkan jenis: [(id, ts, pair, payload)]. Hanya-baca."""
         rows = self.db.execute("SELECT id,ts,pair,payload FROM decisions WHERE kind=? ORDER BY id DESC LIMIT ?",
-                               (kind, int(limit))).fetchall()
+                               (kind, limit)).fetchall()
         return [(i, ts, pair, json.loads(payload)) for i, ts, pair, payload in rows]

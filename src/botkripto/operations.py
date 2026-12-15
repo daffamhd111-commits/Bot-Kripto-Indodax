@@ -99,7 +99,7 @@ def restore_database(backup_path: str, target_path: str, overwrite: bool = False
 def prune_decisions(path: str, older_than_days: int, now: float | None = None,
                     dry_run: bool = False) -> dict[str, object]:
     """Hapus baris audit `decisions` yang lebih tua dari batas; data trade TIDAK dihapus."""
-    days = int(older_than_days)
+    days = older_than_days
     if days < 1:
         raise ValueError("older_than_days minimal 1")
     source = Path(path).expanduser()
@@ -116,4 +116,4 @@ def prune_decisions(path: str, older_than_days: int, now: float | None = None,
     finally:
         conn.close()
     return {"path": str(source), "cutoff": cutoff, "older_than_days": days,
-            "deleted": candidates, "dry_run": bool(dry_run)}
+            "deleted": candidates, "dry_run": dry_run}
