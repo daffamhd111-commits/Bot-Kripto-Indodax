@@ -1,0 +1,11 @@
+# Overlay lingkungan uji otomatis: tanpa AI dan tanpa parlemen.
+# Jangan pakai berkas ini untuk paper trading yang ingin menilai keputusan AI.
+mode: paper
+ai:
+  enabled: false
+  required: false
+parliament:
+  enabled: false
+  role: off
+telegram:
+  allow_live_switch: false

@@ -1,0 +1,6 @@
+# Overlay lingkungan pengembangan.
+# Nilai ini hanya menimpa config/bot.yaml saat `--env dev` atau BOT_ENV=dev.
+# Tidak memuat rahasia; rahasia tetap di .env.
+mode: paper
+telegram:
+  allow_live_switch: false

@@ -1,0 +1,14 @@
+# Overlay lingkungan produksi.
+# Default tetap paper. Mode live hanya diubah MANUAL di config/bot.yaml setelah
+# `check-live` lulus, dan tetap memerlukan flag `--i-understand` saat startup.
+# Overlay ini hanya memperketat; tidak memuat kunci API.
+mode: paper
+telegram:
+  allow_live_switch: false
+ai:
+  required: true
+parliament:
+  require_vendor_diversity: true
+  allow_virtual_seats_for_trading: false
+risk:
+  hard_stop_buffer: 0.8

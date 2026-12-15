@@ -29,11 +29,15 @@ def load_env(path: str = ".env") -> None:
             os.environ.setdefault(k.strip(), _parse_env_value(v))
 
 
-def load(path: str = "config/bot.yaml") -> dict:
+def load(path: str = "config/bot.yaml", env: str | None = None) -> dict:
     cfg_path = Path(path)
     load_env()                                         # relatif terhadap CWD
     load_env(str(cfg_path.resolve().parent.parent / ".env"))  # akar proyek, walau dijalankan dari folder lain
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    from .config_validation import apply_env_overlay, resolve_env
+    resolved = resolve_env(env)                        # None = tanpa overlay (perilaku lama)
+    if resolved:
+        cfg = apply_env_overlay(cfg, str(cfg_path), resolved)
     guard.apply_profile(cfg)  # profil aktif -> risk.risk_per_trade_idr / max_open_positions
     return cfg
 
