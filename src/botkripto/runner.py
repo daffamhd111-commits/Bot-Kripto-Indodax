@@ -6,9 +6,10 @@ import sys
 import time
 import traceback
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable, cast
 import pandas as pd
 from . import signals
+from . import observability
 from .broker import OrderStatusUnknown
 from . import features, guard, parliament_audit, security
 from . import position_manager as pm
@@ -22,6 +23,10 @@ from .data import MarketDataError
 from .chat import ChatWorker, TelegramChat
 from .config import cost_fractions
 from .store import Position
+from .adapters import MarketPort
+from .execution import ExecutionPort, UrgentExecutionPort
+from .risk_engine import RiskPort
+from .ai_panel import AnalystPort
 
 
 def utc_day(ts: float) -> str:
@@ -35,7 +40,8 @@ TRADING_COMMANDS = (
 
 
 class Bot:
-    def __init__(self, cfg, store, market, broker, risk, analyst, notifier, ctx_fn, clock=time.time,
+    def __init__(self, cfg: dict, store: Any, market: MarketPort, broker: ExecutionPort, risk: RiskPort,
+                 analyst: AnalystPort, notifier: Any, ctx_fn: Callable[[], dict], clock: Callable[[], float] = time.time,
                  live_broker_factory: Any = None, allow_telegram_live: bool = False,
                  chat_market: Any = None, chat_ctx_fn: Any = None, chat_async: bool = False,
                  panel_async: bool = False, paper_broker_factory: Any = None,
@@ -73,7 +79,7 @@ class Bot:
         self._intents: dict[str, dict] = {}
         self._feat_cache: dict = {}
         self._tickers: dict = {}
-        self._journal_cache = (-1, None)
+        self._journal_cache: tuple[int, TradeJournal | None] = (-1, None)
         self._decay_notified: set[str] = set()
         self._shadow_sig = None
 
@@ -179,6 +185,8 @@ class Bot:
     def halt(self, reason: str, flatten: bool = True, prices=None):
         self.reset_halt_deadline = None
         self.store.halt(reason)
+        observability.METRICS.set("health.halted", 1)
+        observability.structured_log("halt", level="error", reason=reason, flatten=flatten)
         self.notify.send(f"🛑 HALT: {reason}")
         if flatten:
             self.flatten("halt", prices)
@@ -331,7 +339,7 @@ class Bot:
             if getattr(self.broker, "supports_urgent_sell", False) and reason in (
                 "stop loss", "halt", "batas harian", "perintah /flat"
             ):
-                fill = self.broker.sell(pair, qty, price, urgent=True)
+                fill = cast(UrgentExecutionPort, self.broker).sell(pair, qty, price, urgent=True)
             else:
                 fill = self.broker.sell(pair, qty, price)
         except OrderStatusUnknown as exc:
@@ -391,9 +399,12 @@ class Bot:
 
     # ---------- satu putaran ----------
     def step(self):
+        observability.set_correlation_id(observability.new_correlation_id())
         now = self.clock()
         day = utc_day(now)
         self.loops += 1
+        observability.structured_log("step_start", loops=self.loops, mode=self.cfg.get("mode"),
+                                     role=self._role())
         self._heartbeat(now)
         self.process_messages()
         kill = self.cfg.get("kill_path")
@@ -402,22 +413,27 @@ class Bot:
             if pathlib.Path(kill).exists():     # kill switch: tutup semua posisi dan berhenti
                 return self.halt(f"kill switch: berkas {kill} ditemukan (hapus berkasnya lalu jalankan reset-halt)")
         if self.store.halted():
+            observability.METRICS.set("health.halted", 1)
             return
+        observability.METRICS.set("health.halted", 0)
         if self.cfg.get("mode") == "chat" and not self.store.positions():
             return
         self._collect_panel()
         self._refresh_audit()
         r = self.cfg["risk"]
         prices = {}
+        snapshot_started = time.monotonic()
         try:
             prices, scan_pairs = self._market_snapshot()
             self.errors = 0
+            observability.record_data_success(now, len(prices), time.monotonic() - snapshot_started)
             # Auto-recovery: bila bot dalam soft halt dan snapshot berhasil, keluar dari soft halt.
             sh = self.store.get("soft_halt")
             if sh and sh.get("active"):
                 self._exit_soft_halt(now)
         except Exception as e:
             self.errors += 1
+            observability.record_data_error(now, e)
             detail = security.redact_keys(security.redact(str(e), limit=180))
             error = {"ts": now, "kind": type(e).__name__, "detail": detail}
             self.store.set("last_market_error", error)
@@ -443,6 +459,8 @@ class Bot:
 
         # 2) batas rugi
         unreal = self.risk.unrealized(prices)
+        observability.record_risk(unreal, self.risk.hard_limit_idr(), len(self.store.positions()),
+                                  self.risk.free_cash())
         action, why = self.risk.check_loss_limits(unreal, day)
         if action == "halt":
             return self.halt(why, prices=prices)
@@ -466,7 +484,7 @@ class Bot:
         if self._v2():
             self._step_v2(prices, scan_pairs, now, day)
             return
-        entry_candidates = []
+        entry_candidates: list[dict[str, Any]] = []
         frames = self._load_candles(scan_pairs)
         for pair, df in frames.items():
             try:
@@ -538,7 +556,10 @@ class Bot:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix(".tmp")
             tmp.write_text(json.dumps({"ts": now, "loops": self.loops, "mode": self.cfg.get("mode"),
-                                       "halted": bool(self.store.halted()), "positions": len(self.store.positions())}),
+                                       "halted": bool(self.store.halted()), "positions": len(self.store.positions()),
+                                       "correlation_id": observability.current_correlation_id() or None,
+                                       "risk_used_pct": observability.METRICS.snapshot()["gauges"].get("risk.used_pct"),
+                                       "last_market_error": self.store.get("last_market_error")}),
                            encoding="utf-8")
             tmp.replace(target)
         except OSError as exc:
@@ -603,7 +624,9 @@ class Bot:
     def _journal(self) -> TradeJournal:
         if self._journal_cache[0] != self.loops or self._journal_cache[1] is None:
             self._journal_cache = (self.loops, TradeJournal.from_store(self.store))
-        return self._journal_cache[1]
+        journal = self._journal_cache[1]
+        assert journal is not None
+        return journal
 
     def _disabled_strategies(self) -> set:
         r = self.cfg["risk"]
@@ -724,6 +747,9 @@ class Bot:
                     ai_proposals = self.analyst.independent_propose(
                         ai_universe, ctx_panel, max_candidates - len(scan.candidates))
                 except Exception as exc:
+                    observability.METRICS.incr("ai.proposal_errors")
+                    observability.structured_log("ai_proposal_error", level="warning",
+                                                 error=f"{type(exc).__name__}: {exc}")
                     print(f"[ai] independent_propose gagal: {type(exc).__name__}")
             btc_ok, btc_reason = scanner_mod._btc_regime_ok(btc_df, self.cfg)
             for proposal in ai_proposals:
@@ -734,6 +760,7 @@ class Bot:
                         "alasan": proposal.get("ai_reasons", [])[:3], "suara": proposal.get("ai_votes", 0),
                         "rr_bersih": cand["metrics"].get("rr_bersih"),
                         "dukungan_metode": cand["metrics"].get("dukungan_metode")})
+            observability.record_ai(proposals=len(ai_proposals), selected=len(proposal_cands))
 
         if not scan.candidates and not proposal_cands:
             extra = (f" Usulan AI: {len(ai_proposals)} pair, tidak ada yang lolos pagar Python."
@@ -1247,7 +1274,7 @@ class Bot:
         anomaly = features.pump_anomaly(feat, None, self.cfg)
         if anomaly["score"] >= float(self.cfg["risk"].get("pump_block_score", 5)):
             return None
-        metrics = signals.candidate_metrics(df, self.cfg, sig)
+        metrics = signals.candidate_metrics(cast(pd.DataFrame, df), self.cfg, cast(Any, sig))
         metrics.update({"strategy": "ai_proposal", "regime": regime, "rr_bersih": round(rr, 3) if rr else None,
                         "stop_pct": round(stop_pct * 100, 3), "atr_pct": round(atr_pct * 100, 3),
                         "rsi": round(float(feat.get("rsi", 50.0)), 2),
@@ -1349,7 +1376,11 @@ class Bot:
         unreal = self.risk.unrealized({pair: last_price})
         free_cash = self.risk.free_cash()
         if self.broker.live:
-            free_cash = min(free_cash, self.broker.quote_balance())
+            quote_balance = self.broker.quote_balance()
+            if quote_balance is None:
+                self.notify.send(f"TOLAK {pair}: saldo IDR bebas tidak tersedia dari broker live")
+                return
+            free_cash = min(free_cash, quote_balance)
         dec = self.risk.size_entry(sig, free_cash, len(self.store.positions()), unreal, day,
                                    last_price, age_h, verdict.size_mult, ctx.get("hard_flags"),
                                    risk_cap_idr=self._risk_cap(cand, unreal) if cand is not None else None)
