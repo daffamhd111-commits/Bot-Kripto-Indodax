@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["ccxt", "pandas", "numpy", "pyyaml", "requests", "anthropic>=2.8", "google-genai>=2.34", "openai>=1.50,<2", "httpx>=0.27,<1", "truststore>=0.9"]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest", "pyrefly", "pip-audit"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
