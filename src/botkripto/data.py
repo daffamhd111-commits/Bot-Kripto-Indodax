@@ -1,6 +1,8 @@
 """Data pasar Indodax via ccxt (publik, tanpa kunci) + resample + CSV."""
 import threading
 import time
+from typing import Any, cast
+
 import pandas as pd
 
 AGG = {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
@@ -66,14 +68,14 @@ def clean_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
 def resample(df: pd.DataFrame, hours: int) -> pd.DataFrame:
     if hours <= 1:
         return df
-    out = df.resample(f"{hours}h", label="left", closed="left").agg(AGG).dropna()
+    out = df.resample(f"{hours}h", label="left", closed="left").agg(cast(Any, AGG)).dropna()
     return out
 
 
 def closed_only(df: pd.DataFrame, hours: int, now: pd.Timestamp | None = None) -> pd.DataFrame:
     """Buang candle yang belum selesai."""
     now = now or pd.Timestamp.now(tz="UTC")
-    return df[df.index + pd.Timedelta(hours=hours) <= now]
+    return cast(pd.DataFrame, df[df.index <= now - pd.Timedelta(hours=hours)])
 
 
 class Pacer:
@@ -129,6 +131,8 @@ class IndodaxMarket:
 
     def last_price(self, pair: str) -> float:
         t = self._fetch_public(self.ex.fetch_ticker, pair)
+        if t is None:
+            raise RuntimeError(f"harga {pair} kosong")
         p = t.get("last") or t.get("close")
         if not p:
             raise RuntimeError(f"harga {pair} kosong")
@@ -148,6 +152,8 @@ class IndodaxMarket:
     def depth(self, pair: str, levels: int = 10) -> dict:
         """Spread dan kedalaman order book (IDR) dari data publik. Dipakai Parlemen AI, bukan RiskManager."""
         book = self._fetch_public(self.ex.fetch_order_book, pair, limit=levels)
+        if book is None:
+            raise RuntimeError(f"order book {pair} kosong")
         bids, asks = book.get("bids") or [], book.get("asks") or []
         if not bids or not asks:
             raise RuntimeError(f"order book {pair} kosong")
@@ -227,7 +233,7 @@ class IndodaxMarket:
     def _fetch_ohlcv_history(self, pair: str, bars_1h: int) -> list:
         rows = self._fetch_public(self.ex.fetch_ohlcv, pair, "1h", limit=bars_1h)
         if not rows or len(rows) >= bars_1h:
-            return rows
+            return rows or []
 
         # Endpoint history_v2 memotong respons tunggal (~649 candle 1 jam saat diukur
         # 2026-12-13). Paginasi WAJIB di semua mode: tanpa ini mode select/live hanya
@@ -247,7 +253,7 @@ class IndodaxMarket:
                 since=oldest_needed_ms,
                 limit=bars_1h,
                 params={"until": (oldest_ms - 1) // 1000},
-            )
+            ) or []
             older = {
                 int(row[0]): row for row in older_rows
                 if oldest_needed_ms <= int(row[0]) < oldest_ms
@@ -268,7 +274,7 @@ class IndodaxMarket:
         kembalikan None agar pemanggil mengambil ulang penuh dengan paginasi (tidak ada lubang data).
         Candle terakhir ikut diminta ulang supaya revisi bursa pada candle yang baru tutup terpakai.
         """
-        last_ms = int(old.index[-1].timestamp() * 1000)
+        last_ms = int(cast(pd.Timestamp, old.index[-1]).timestamp() * 1000)
         gap_hours = (time.time() * 1000 - last_ms) / 3_600_000
         if gap_hours > _HISTORY_PAGE_ROWS - 60:
             return None
@@ -277,7 +283,7 @@ class IndodaxMarket:
         if not rows:
             return None
         merged = {
-            int(ts.timestamp() * 1000): [int(ts.timestamp() * 1000), float(r["open"]), float(r["high"]),
+            int(cast(pd.Timestamp, ts).timestamp() * 1000): [int(cast(pd.Timestamp, ts).timestamp() * 1000), float(r["open"]), float(r["high"]),
                                          float(r["low"]), float(r["close"]), float(r["volume"])]
             for ts, r in old.iterrows()
         }
