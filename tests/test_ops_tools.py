@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from botkripto import cli, cli_tools, deadman, feasibility, stress, watchdog
+from botkripto import cli, cli_tools, deadman, feasibility, operations, stress, watchdog
 from botkripto.store import Store
 from helpers import cfg, synth
 
@@ -127,6 +127,23 @@ def test_watchdog_once_returns_message_for_missing_file(tmp_path):
     assert len(sent) == 1 and "tidak ada" in sent[0]
 
 
+# ------------------------------------------------------------------ backup SQLite
+def test_database_backup_is_consistent_verified_and_never_overwrites(tmp_path):
+    source, destination = tmp_path / "source.db", tmp_path / "backup.db"
+    store = Store(str(source))
+    store.set("uji", {"nilai": 1})
+
+    before = operations.verify_database(str(source))
+    result = operations.backup_database(str(source), str(destination))
+
+    assert before["ok"] and result["ok"]
+    assert Store(str(destination)).get("uji") == {"nilai": 1}
+    with pytest.raises(FileExistsError):
+        operations.backup_database(str(source), str(destination))
+    with pytest.raises(ValueError):
+        operations.backup_database(str(source), str(source))
+
+
 # ------------------------------------------------------------------ deadman
 class Resp:
     status_code = 200
@@ -231,6 +248,12 @@ def test_cli_commands_run_end_to_end(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit) as exc:
         cli.main(["--config", str(cfg_file), "watchdog", "--once"])
     assert exc.value.code == 2                                         # berkas detak belum ada
+    capsys.readouterr()
+    cli.main(["--config", str(cfg_file), "backup-db", "--out", str(tmp_path / "backup.db")])
+    assert json.loads(capsys.readouterr().out)["ok"]
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--config", str(cfg_file), "verify-db"])
+    assert exc.value.code == 0 and json.loads(capsys.readouterr().out)["ok"]
 
 
 def test_telegram_live_requires_config_and_explicit_cli_opt_in(monkeypatch):

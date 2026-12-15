@@ -14,7 +14,14 @@ def build_live_broker(cfg):
     raise RuntimeError(f"indodax.api_version tidak dikenal: {ver!r} (harus v1 atau v2)")
 
 
-def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mode_selection_pending=False):
+def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mode_selection_pending=False,
+              env=None):
+    from .config_validation import resolve_env, validate_config
+    report = validate_config(cfg, resolve_env() if env is None else env)
+    if not report["ok"]:
+        raise SystemExit("Konfigurasi tidak valid: " + "; ".join(report["errors"]))
+    for warning in report["warnings"]:
+        print(f"[konfigurasi] {warning}", file=sys.stderr)
     from .store import Store
     from .data import IndodaxMarket, Pacer
     from .broker import PaperBroker
@@ -187,6 +194,8 @@ def _check_indodax(cfg, client=None) -> int:
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="botkripto")
     ap.add_argument("--config", default="config/bot.yaml")
+    ap.add_argument("--env", default=None, choices=["dev", "test", "production"],
+                    help="lingkungan overlay config/env/<env>.yaml (default: BOT_ENV bila diatur)")
     sub = ap.add_subparsers(dest="cmd")
     r = sub.add_parser("run", help="jalankan bot (default: paper + chat + kontrol mode via Telegram)")
     r.add_argument("--i-understand", action="store_true", help="wajib untuk mode live saat startup")
@@ -224,13 +233,29 @@ def main(argv=None):
     sub.add_parser("check-live", help="gerbang kesiapan live (penasihat, lokal): bukti paper, profil, batas terkunci, stres")
     sub.add_parser("check-indodax", help="uji koneksi, jam, tanda tangan, dan izin Indodax V2 (baca-saja)")
     sub.add_parser("status", help="tampilkan status")
+    backup = sub.add_parser("backup-db", help="buat backup SQLite konsisten dan periksa integritas")
+    backup.add_argument("--out", required=True, help="berkas backup baru; tidak boleh menimpa yang sudah ada")
+    sub.add_parser("verify-db", help="periksa integritas SQLite secara baca-saja")
+    restore = sub.add_parser("restore-db", help="salin backup tervalidasi ke target (bot harus berhenti)")
+    restore.add_argument("--from", dest="source", required=True, help="berkas backup yang sudah diverifikasi")
+    restore.add_argument("--to", required=True, help="target database; gunakan salinan, bukan langsung data/bot.db")
+    restore.add_argument("--overwrite", action="store_true", help="izinkan menimpa target yang sudah ada")
+    restore.add_argument("--confirm", action="store_true", help="wajib: konfirmasi tindakan manual")
+    prune = sub.add_parser("prune-logs", help="hapus audit decisions lebih tua dari batas (trade tidak dihapus)")
+    prune.add_argument("--days", type=int, required=True, help="retensi audit dalam hari (minimal 1)")
+    prune.add_argument("--dry-run", action="store_true", help="hitung tanpa menghapus")
+    health = sub.add_parser("health", help="health check baca-saja untuk service/container")
+    health.add_argument("--strict", action="store_true", help="exit 1 bila status degraded (bukan ok)")
+    health.add_argument("--require-heartbeat", action="store_true", help="heartbeat hilang/basi = unhealthy")
+    vc = sub.add_parser("validate-config", help="periksa konfigurasi tanpa menjalankan bot")
+    vc.add_argument("--strict", action="store_true", help="kunci tingkat atas tak dikenal = error")
     z = sub.add_parser("reset-halt", help="hidupkan lagi setelah halt (tinjau manual dulu)")
     z.add_argument("--confirm", action="store_true")
     a = ap.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):  # konsol Windows (cp1252) gagal mencetak karakter non-ASCII
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
-    cfg = cfgmod.load(a.config)
+    cfg = cfgmod.load(a.config, a.env)
 
     if a.cmd == "backtest":
         from .data import load_csv, resample
@@ -288,6 +313,33 @@ def main(argv=None):
                           "positions": [p.__dict__ for p in s.positions()],
                           "last_market_error": s.get("last_market_error"),
                           "audit_veto_parlemen": veto_report(s)}, indent=2, default=str))
+    elif a.cmd == "backup-db":
+        from .operations import backup_database
+        print(json.dumps(backup_database(cfg["paths"]["db"], a.out), ensure_ascii=False))
+    elif a.cmd == "verify-db":
+        from .operations import verify_database
+        result = verify_database(cfg["paths"]["db"])
+        print(json.dumps(result, ensure_ascii=False))
+        sys.exit(0 if result["ok"] else 1)
+    elif a.cmd == "restore-db":
+        if not a.confirm:
+            sys.exit("Tambahkan --confirm setelah menghentikan bot dan meninjau saldo/order.")
+        from .operations import restore_database
+        print(json.dumps(restore_database(a.source, a.to, a.overwrite), ensure_ascii=False))
+    elif a.cmd == "prune-logs":
+        from .operations import prune_decisions
+        print(json.dumps(prune_decisions(cfg["paths"]["db"], a.days, dry_run=a.dry_run), ensure_ascii=False))
+    elif a.cmd == "health":
+        from .health import health_check
+        result = health_check(cfg, require_heartbeat=a.require_heartbeat, env=a.env)
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+        if result["status"] == "unhealthy" or (a.strict and result["status"] != "ok"):
+            sys.exit(1)
+    elif a.cmd == "validate-config":
+        from .config_validation import resolve_env, validate_config
+        report = validate_config(cfg, a.env or resolve_env(), strict_keys=a.strict)
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+        sys.exit(0 if report["ok"] else 1)
     elif a.cmd == "reset-halt":
         from .store import Store
         if not a.confirm:
@@ -304,12 +356,14 @@ def main(argv=None):
         allow_telegram_live = (bool((cfg.get("telegram") or {}).get("allow_live_switch", False))
                                and bool(getattr(a, "allow_telegram_live", False))
                                and not bool(getattr(a, "no_telegram_live", False)))
+        extra = {"env": a.env} if a.env else {}
         build_bot(
             cfg,
             live,
             allow_telegram_live=allow_telegram_live,
             i_understand=bool(getattr(a, "i_understand", False)),
             mode_selection_pending=(cfg_mode == "select"),
+            **extra,
         ).run_forever()
 
 
