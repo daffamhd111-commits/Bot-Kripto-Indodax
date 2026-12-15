@@ -178,6 +178,12 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | OP-9c | Riwayat candle dipaginasi di **semua mode** (`select`/`paper`/`live`). Satu respons `history_v2` dipotong server di ~649 candle 1 jam; tanpa paginasi hanya ada ~162 candle 4 jam (< `min_candles`) sehingga tidak ada pair yang bisa dipindai. Pacing request diatur `IndodaxMarket._pace`, bukan rate limiter ccxt (ccxt membebankan endpoint ini 5 unit). |
 | OP-9d | Satu `Pacer` dipakai bersama bursa trading dan chat agar laju gabungan tidak melewati 180 permintaan/menit. Saat `RateLimitExceeded`, jeda sementara dikalikan 2 (maks 8x) lalu dipulihkan setelah 20 request sukses; tidak ada keputusan trading yang diubah. |
 | OP-9e | Setelah riwayat penuh ter-cache, pembaruan jam berikutnya memakai fetch inkremental (`since` = candle terakhir − 1 jam) = 1 request/pair, bukan 3 halaman; bila cache lebih lama dari kapasitas satu respons, bot mengambil ulang penuh agar data tidak berlubang. |
+| OP-10 | Konfigurasi divalidasi sebelum bot dibangun (`validate-config`/`build_bot`): invariant risiko, biaya, strategi, parlemen, dan URL HTTPS. Overlay `config/env/{dev,test,production}.yaml` hanya menimpa nilai secara eksplisit lewat `--env`/`BOT_ENV`, tidak memuat rahasia, dan default tetap paper. Mode live tetap butuh `--i-understand`. |
+| OP-11 | Skema SQLite berversi dengan `PRAGMA user_version`; migrasi idempoten, hanya menambah tabel/indeks, dan menolak database dari versi aplikasi yang lebih baru. |
+| OP-12 | Backup memakai API backup SQLite dan diverifikasi; restore hanya menyalin backup tervalidasi ke target baru/lama dengan `--confirm`, setelah bot dihentikan dan saldo/order ditinjau. Retensi `prune-logs` hanya menghapus audit `decisions`, tidak menghapus trade. |
+| OP-13 | `health` adalah pemeriksaan baca-saja: status `ok/degraded/unhealthy` dari integritas DB, HALT/soft halt, heartbeat, dan validasi config. Container/service boleh memakai `health --require-heartbeat` untuk health check. |
+| OP-14 | Log terstruktur memakai JSON + correlation ID dan metrik health/risiko/AI/data; field sensitif diredaksi. Ini tidak mengubah keputusan trading dan bukan backend monitoring terpusat. |
+| OP-15 | Deployability menyediakan Dockerfile non-root, `.dockerignore`, health check container, serta skrip pemasangan/penghapusan service Windows. Tidak ada jalur live otomatis; penggantian versi harus punya backup dan prosedur rollback di `docs/OPERATIONS.md`. |
 
 ## 14. Evaluasi dan rollout (EV)
 
@@ -206,7 +212,10 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | AC-10 | Satu pair bermasalah/kosong tidak menghentikan pair lain dan tidak membanjiri Telegram | `test_data_resilience.py` |
 | AC-11 | Pagar RR mengikat strategi ber-target; kedalaman & anomali memblokir | `test_features_strategies.py`, `test_engine_v2.py` |
 | AC-12 | Parsial, trailing hanya naik, time stop, jurnal per strategi, pembusukan | `test_engine_v2.py` |
-| AC-13 | Tidak ada kunci di log/pesan/error; tidak ada kode withdraw | `test_parliament.py`, `test_indodax_v2.py`, `test_ops_tools.py` |
+| AC-13 | Tidak ada kunci di log/pesan/error; tidak ada kode withdraw | `test_parliament.py`, `test_indodax_v2.py`, `test_ops_tools.py`, `test_enterprise_ops.py` |
+| AC-14 | Migrasi SQLite idempoten, data lama dipertahankan; restore tervalidasi; retensi tidak menghapus trade | `test_enterprise_ops.py` |
+| AC-15 | Config tidak valid ditolak; overlay lingkungan tidak mengaktifkan live; health membedakan ok/degraded/unhealthy | `test_enterprise_ops.py` |
+| AC-16 | Adaptor data hanya memanggil endpoint baca; permintaan AI tidak memuat field order/withdraw | `test_contracts.py` |
 | AC-14 | Bot bayangan A/B, laporan, ruin, stres, kelayakan modal menghasilkan keluaran | `test_ops_tools.py`, `test_engine_v2.py` |
 | AC-15 | `python -m pytest` hijau | seluruh `tests/` |
 

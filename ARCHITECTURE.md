@@ -39,7 +39,7 @@ flowchart TD
 | --- | --- | --- |
 | Entry point | `__main__.py`, `cli.py`, `cli_tools.py` | Perintah CLI (`run`, `chat`, `backtest`, `calibrate`, `scan-report`, `report`, `ruin`, `stress`, `check-*`, `watchdog`, `reset-halt`, …). `check-indodax` menguji pembacaan saldo tanpa order (V1 melalui CCXT, V2 melalui TAPI v2). Tipis. |
 | Orkestrasi | `runner.py` | `Bot.step()` (satu putaran), `maybe_enter`, `exit_position`, `halt`, mesin v2 (`_step_v2`), niat order, bayangan, jurnal, heartbeat. Satu-satunya pemilik keputusan eksekusi. |
-| Konfigurasi | `config.py`, `config/bot.yaml` | Muat YAML + `.env` (tanpa menimpa env yang ada), `cost_fractions` (fee/pajak/slippage → biaya putaran), `apply_profile`. |
+| Konfigurasi | `config.py`, `config_validation.py`, `config/bot.yaml`, `config/env/*.yaml` | Muat YAML + `.env` (tanpa menimpa env yang ada), overlay lingkungan eksplisit (`--env`/`BOT_ENV`), validasi invariant risiko/biaya/parlemen, `cost_fractions`, `apply_profile`. Mode live tetap butuh flag CLI. |
 | Data | `data.py`, `context.py` | `IndodaxMarket` (ticker, candle 1 jam → 4 jam/1 hari, order book, cache negatif; cache candle berlaku sampai candle 1 jam berikutnya bila data segar, minimum `candle_cache_seconds`; pacing request publik sendiri `request_interval_ms` karena rate limiter ccxt membebankan `history_v2` 5 unit; `Pacer` bersama trading+chat = satu anggaran 180 permintaan/menit; jeda diperpanjang sementara saat `429`; fetch inkremental 1 request/pair/jam dengan fallback paginasi penuh; retry timeout hanya di paper; paginasi candle di semua mode), konteks eksternal (RSS, Fear & Greed, BTC/USD). |
 | Fitur & sinyal | `features.py`, `strategies/core.py`, `signals.py` | Fitur deterministik; 5 strategi ber-target; `signals.py` = strategi lama (hanya `entry_engine: legacy`). |
 | Seleksi | `scanner.py` | Filter berurutan (likuiditas → anomali → rezim → strategi → RR → ekspektasi) dan peringkat; mencatat alasan penolakan. |
@@ -48,9 +48,24 @@ flowchart TD
 | Parlemen AI | `parliament_engine.py`, `proposal.py`, `ai.py`, `ai_resilient_client.py`, `parliament_audit.py` | Sidang 2 babak, kuorum dinamis, usulan & tinjauan posisi; klien AI berantai tahan 404/proxy; audit veto. |
 | Evaluasi | `strategies/stats.py`, `journal.py`, `shadow.py`, `ruin.py`, `stress.py`, `feasibility.py`, `live_gate.py`, `report.py` | Simulasi/walk-forward, diagnostik trade per kuartil rank ATR untuk riset momentum, jurnal tersimpan, bayangan A/B, risiko bangkrut, uji stres, kelayakan modal, gerbang live (penasihat), laporan. |
 | Operasi | `notify.py`, `chat.py`, `watchdog.py`, `deadman.py`, `scripts/*.ps1` | Telegram (long-poll, format HTML, redaksi, backoff polling sampai 60 detik); runner mengirim ringkasan scan dan hasil kandidat Parlemen dengan membedakan rekomendasi dari order. Chat, pengawas detak, Deadman (tidak terpasang), skrip PowerShell. |
+| Keandalan operasi | `operations.py`, `health.py`, `observability.py`, `scripts/backup_bot.ps1`, `docs/OPERATIONS.md` | Integritas, backup konsisten, restore tervalidasi ke target baru, retensi audit `decisions`; health check baca-saja; log JSON + correlation ID + metrik health/risiko/AI/data dengan redaksi. Restore ke database live tetap prosedur manual. |
+| Deployabilitas | `Dockerfile`, `.dockerignore`, `scripts/install_windows_service.ps1`, `scripts/uninstall_windows_service.ps1` | Image non-root dengan health check, service Windows manual-start; default paper/select, live tidak diaktifkan otomatis. |
+| CI | `.github/workflows/quality.yml`, `pyproject.toml` | pytest (3.10/3.12), kompilasi, Pyrefly batas antarlapisan, `pip-audit`, pemindaian secret Gitleaks. |
 | Keamanan | `security.py` | `redact`/`redact_keys`, `sanitize_*`, `is_safe_base_url`. Dipakai semua lapisan. |
-| Penyimpanan | `store.py` | SQLite: posisi, trade, log keputusan, kv, status HALT. |
+| Penyimpanan | `store.py` | SQLite: posisi, trade, log keputusan, kv, status HALT; skema berversi (`PRAGMA user_version`) dengan migrasi idempoten. |
 | Tidak terpasang | `sentiment.py` (nonaktif), `deadman.py` | Lihat bagian 12. |
+
+### Batas antarlapisan dan typing
+
+Paket kontrak yang stabil memisahkan orkestrator dari implementasi: `adapters.MarketPort` untuk data pasar,
+`risk_engine.RiskPort` untuk pagar dan sizing, `execution.ExecutionPort` untuk broker, serta
+`ai_panel.AnalystPort` untuk panel. `runner.Bot` menerima kontrak tersebut sebagai type hint; implementasi
+yang ada (`IndodaxMarket`, `RiskManager`, broker paper/Indodax, dan `Analyst`) tetap dipakai tanpa perubahan
+logika. Kontrak ini tidak memberikan panel AI akses ke broker, kunci, atau `Store`.
+
+`pyproject.toml` sudah memiliki konfigurasi Pyrefly dan seluruh batas baru memakai type hint Python 3.10+.
+Analisis statis adalah pemeriksaan tambahan; pytest tetap menjadi gerbang wajib perilaku. Jangan menambah
+dependensi pemeriksa tipe tanpa persetujuan pemilik.
 
 Arah dependensi: `cli → runner → {scanner, guard, risk, position_manager, parliament via ai, broker, data, store}`;
 `scanner → {features, strategies, guard}`; `strategies → features`; `position_manager → guard`; `parliament_engine → security`
@@ -142,8 +157,11 @@ Nilai berlabel *placeholder* dikalibrasi lewat `calibrate`, `scan-report`, `chec
 `test_features_strategies` (fitur, strategi, stats, scanner, position manager) · `test_engine_v2` (runner v2 end-to-end tiruan) ·
 `test_guard_proposal` (guard, proposal, risiko acak 300 seed, panel async) · `test_parliament` (sidang, kuorum, mandat, keamanan) ·
 `test_router_dynamic` (penemuan model, cooldown, proxy) · `test_data_resilience` (bursa kotor, cache negatif, error counter) ·
+`test_chaos_boundaries` (timeout/lambat, 429 berulang, panel AI mati, candle rusak sambil stop dan batas rugi tetap berjalan) ·
 `test_ops_tools` (stres, kelayakan, watchdog, deadman, kalibrasi, kill switch, gerbang live, CLI) · `test_indodax_v2` + `fake_indodax`
-(adaptor V2 vs server tiruan) · `test_risk`, `test_bot`, `test_chat`, `test_notify`, `test_market_data`, `test_signals_backtest`, `test_robustness`, `test_ai_context`.
+(adaptor V2 vs server tiruan) · `test_enterprise_ops` (migrasi SQLite, validasi config/lingkungan, backup/restore, retensi audit, health,
+redaksi observability, pemindaian pola kunci) · `test_contracts` (kontrak read-only Indodax + provider AI tanpa jaringan/order live) ·
+`test_risk`, `test_bot`, `test_chat`, `test_notify`, `test_market_data`, `test_signals_backtest`, `test_robustness`, `test_ai_context`.
 `tests/helpers.cfg()` memuat `bot.yaml` tetapi memaksa `entry_engine: legacy`, konsensus dinonaktifkan, parlemen mati, tanpa heartbeat/kill switch agar uji lama
 deterministik; uji v2 mengaktifkannya sendiri.
 
@@ -154,7 +172,7 @@ deterministik; uji v2 mengaktifkannya sendiri.
 3. **Batas gap pada ukuran** karena stop perangkat lunak: satu-satunya perlindungan yang bekerja saat bot mati.
 4. **Niat order ber-TTL, bukan order menggantung**: tidak ada order terbuka tanpa pengawasan → Deadman Switch hampir tidak berguna.
 5. **Cache negatif + isolasi per pair**: pair jarang diperdagangkan adalah kondisi normal bursa, bukan error.
-6. **`kv`/`decisions` untuk data baru**: tanpa migrasi skema.
+6. **`kv`/`decisions` untuk data baru**: skema SQLite berversi (`PRAGMA user_version`); migrasi hanya menambah tabel/indeks, data lama dipertahankan.
 7. **Ketahanan data paper**: retry timeout koneksi sekali dan pengambilan candle lama berhalaman dibatasi; error rate-limit tidak diulang. Perilaku endpoint Indodax asli belum diverifikasi.
 8. **Cache candle per batas jam + pacing request publik**: request candle tidak diulang tiap putaran selama candle 1 jam belum berganti; jeda request `request_interval_ms` (350 ms ≈ 171/menit, batas resmi V1 180/menit) mengurangi burst. Satu `Pacer` dipakai bersama trading+chat agar laju gabungan tidak berlipat; saat `429` jeda diperpanjang sementara (maks 8x) lalu dipulihkan. Pembaruan jam berikutnya memakai fetch inkremental (1 request/pair, bukan 3) dengan fallback paginasi penuh bila cache terlalu lama. Ini bukan jaminan bebas `429`/`NetworkError`. Paginasi `history_v2` wajib karena satu respons dipotong di ~649 candle 1 jam.
 9. **Soft halt + auto-recovery**: gagal snapshot berturut-turut tidak langsung HALT permanen. Masuk soft halt (entri OFF), coba ulang otomatis setiap `soft_halt_retry_minutes`. Bila retries habis, baru HALT permanen. Pulih otomatis saat data berhasil kembali.
@@ -178,6 +196,11 @@ deterministik; uji v2 mengaktifkannya sendiri.
 | Parlemen `shadow` dan `lead` (usulan, niat ber-TTL, tinjauan posisi), kuorum dinamis | **Terpasang & teruji dengan klien AI tiruan**; belum diuji ke provider nyata |
 | Usulan kandidat independen AI (`ai.propose`: AI menunjuk pair, rencana & pagar Python) | **Terpasang & teruji**; hanya mengisi slot kosong saat `role: lead`, tidak menambah sidang/entri, Bot A tidak tercemar; keandalan provider nyata belum diuji |
 | Kill switch, heartbeat, `watchdog`, skrip PowerShell | **Terpasang & teruji** |
+| Observability: log JSON + correlation ID + metrik health/risiko/AI/data, redaksi | **Terpasang & teruji**; metrik lokal di proses/heartbeat, belum ada backend monitoring terpusat |
+| Validasi konfigurasi + overlay `dev/test/production` | **Terpasang & teruji**; overlay tidak memuat rahasia dan default tetap paper |
+| Migrasi SQLite berversi, backup/restore tervalidasi, retensi audit | **Terpasang & teruji**; restore ke DB live tetap prosedur manual; backup offsite belum disediakan |
+| Deployabilitas: Dockerfile non-root + health check, service Windows | **Terpasang sebagai skrip/berkas**; image dan service belum dijalankan pada infrastruktur pemilik |
+| Uji kontrak read-only Indodax + provider AI | **Terpasang & teruji dengan tiruan/MockTransport**; kontrak endpoint nyata tetap diverifikasi lewat `check-indodax`/`check-ai` |
 | Cache candle sampai batas jam + pacing request publik | **Terpasang & teruji**; pacing 350 ms mengikuti batas resmi 180/menit, `Pacer` bersama trading+chat, jeda adaptif saat `429`; burst pendek diuji 2026-12-13 tanpa `429` (bukan jaminan bebas rate limit) |
 | Fetch inkremental candle (1 request/pair/jam) + fallback paginasi penuh | **Terpasang & teruji**; hasil gabungan sama dengan pengambilan penuh (diuji), diukur 0,44 dtk vs 0,95 dtk per pair pada Indodax nyata |
 | Paginasi riwayat candle di semua mode | **Terpasang & teruji**; wajib karena respons `history_v2` dipotong ~649 candle 1 jam (diukur 2026-12-13) |
@@ -195,3 +218,5 @@ deterministik; uji v2 mengaktifkannya sendiri.
 | `sentiment.py` | **Ditunda/nonaktif** (`sentiment.enabled: false`) |
 | Stop di sisi bursa | **Tidak ada** |
 | Bukti keunggulan strategi / nilai tambah parlemen | **Belum ada** — hanya paper trading dan bayangan A/B ke depan yang dapat membuktikannya |
+| Kontrak paket data/risk/eksekusi/panel + regresi chaos deterministik | **Terpasang & teruji dengan tiruan**; ini tidak menggantikan uji jaringan atau provider nyata |
+| Quality gate CI, backup SQLite konsisten, dan runbook operasi | **Terpasang & diuji lokal**; CI baru berjalan setelah workflow dipush ke GitHub, restore tetap manual |

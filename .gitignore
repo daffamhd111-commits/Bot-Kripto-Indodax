@@ -4,11 +4,14 @@ venv/
 *.egg-info/
 data/*.db
 data/*.csv
+data/backups/
 data/kalibrasi/*.csv
 data/KILL
 __pycache__/
 *.pyc
 .pytest_cache/
+.pytest-ci-tmp/
+.pytest-*/
 logs/
 data/heartbeat.json
 data/heartbeat.tmp

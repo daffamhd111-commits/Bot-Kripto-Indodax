@@ -119,6 +119,9 @@ python -m botkripto backtest --csv data/btc.csv --pair BTC/IDR
 python -m botkripto run     # pilih mode via tombol Telegram (default: select)
 python -m botkripto check-ai   # DNS, TCP/TLS, API/kuota, dan route fallback; exit 0 jika tiap role sehat
 python -m botkripto chat   # chat Telegram saja; tidak menjalankan trading
+python -m botkripto validate-config   # periksa invariant config sebelum menjalankan bot
+python -m botkripto health            # status baca-saja: DB, HALT, heartbeat, config
+python -m botkripto backup-db --out data/backups/bot-manual.db
 ```
 
 Pada `entry_engine: v2`, backtest/kalibrasi memakai filter dukungan 3/5 metode, candle harian selesai untuk MTF,
@@ -371,9 +374,42 @@ Panel AI berjalan di thread terpisah pada mode nyata: **stop dan batas rugi tida
 | Usulan kandidat independen AI (`ai.propose`): AI menunjuk pair, rencana & pagar dihitung Python | Terpasang; hanya mengisi slot kosong saat `role: lead`; provider nyata belum diuji |
 | Bot bayangan A/B, `report`, `check-live`, `calibrate`, `stress`, `ruin`, `check-modal` | Terpasang dan teruji |
 | Kill switch (`data/KILL`), heartbeat + `watchdog`, skrip PowerShell | Terpasang dan teruji |
+| Observability: log JSON + correlation ID + metrik health/risiko/AI/data | Terpasang dan teruji; metrik lokal, belum ada backend monitoring terpusat |
+| Validasi config + overlay `dev/test/production` | Terpasang dan teruji; overlay tidak memuat rahasia dan default tetap paper |
+| Migrasi SQLite berversi, backup/restore tervalidasi, retensi audit | Terpasang dan teruji; restore ke DB live tetap manual, backup offsite belum ada |
+| Dockerfile non-root + health check, skrip service Windows | Tersedia; image/service belum dijalankan pada infrastruktur pemilik |
+| Uji kontrak read-only Indodax + provider AI | Terpasang dan teruji dengan tiruan; endpoint nyata tetap lewat `check-indodax`/`check-ai` |
+| Backup SQLite konsisten + pemeriksaan integritas + runbook operasi | Terpasang; restore tetap prosedur manual agar tidak menimpa data tanpa tinjauan |
+| Kontrak paket data/risk/eksekusi/panel + regresi chaos | Terpasang dan teruji dengan tiruan; menguji timeout, 429, panel AI mati, dan candle rusak tanpa jaringan atau order live |
 | Tambah posisi (`decide_add`), skema usulan penuh (`parse_proposal`), `deadman.py`, `sentiment.py` | Ada, **tidak dipanggil runner** / nonaktif |
 | Stop di sisi bursa | **Tidak ada**: stop adalah perangkat lunak |
 | Bukti keunggulan strategi / nilai tambah parlemen | **Belum ada** (butuh paper trading + bayangan A/B) |
+
+### Operasional singkat (PowerShell)
+
+```powershell
+# Validasi config dan overlay lingkungan secara eksplisit
+.\.venv\Scripts\python.exe -m botkripto --env production validate-config
+.\.venv\Scripts\python.exe -m botkripto --env production health
+
+# Backup terverifikasi; restore hanya ke target setelah bot berhenti
+.\scripts\backup_bot.ps1
+.\.venv\Scripts\python.exe -m botkripto restore-db --from data\backups\bot-YYYYMMDD-HHMMSS.db --to data\restore-uji.db --confirm
+.\.venv\Scripts\python.exe -m botkripto health --strict
+
+# Retensi audit (data trade tidak dihapus)
+.\.venv\Scripts\python.exe -m botkripto prune-logs --days 90 --dry-run
+```
+
+Container dan service Windows (default paper/select, live tidak otomatis):
+
+```powershell
+docker build -t botkripto:local .
+docker run --rm -v ${PWD}/data:/app/data -v ${PWD}/logs:/app/logs botkripto:local
+.\scripts\install_windows_service.ps1 -Confirm
+```
+
+Rincian insiden, rollback, dan batas jujur ada di [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
 Mode `entry_engine: legacy` mempertahankan strategi lama (tanpa target; pagar RR tidak mengikat) untuk pembanding.
 Tidak ada jaminan untung atau batas rugi: gap harga, laptop mati, atau internet putus dapat membuat rugi melewati batas
