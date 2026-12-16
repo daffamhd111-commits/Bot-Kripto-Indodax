@@ -373,6 +373,19 @@ def test_method_consensus_filters_candidates_and_reports_conflict(monkeypatch):
     assert vetoed["hard_veto"] is True
 
 
+def test_breakout_evidence_requires_price_above_breakout_high():
+    c = zero_cost(cfg())
+    sig = StrategySignal("tren", "buy", 101.0, 99.0, 0.02, 0.02, 106.0, "uji", {}, "tren_naik")
+    base = feat(close=101, breakout_high=100, sma_fast=100, sma_slow=96,
+                momentum_20_pct=4, volume_ratio_20=2, atr_pct=0.02)
+    above = features.method_evidence(base, {"regime": "tren_naik"}, sig, c)
+    below = features.method_evidence({**base, "close": 99}, {"regime": "tren_naik"}, sig, c)
+    assert above["methods"]["breakout_volume"] == "support"
+    # Volume tinggi TIDAK cukup: harga harus menembus high sebelumnya.
+    assert below["methods"]["breakout_volume"] == "against"
+    assert below["support"] == above["support"] - 1
+
+
 # ------------------------------------------------------------------ scanner
 def uptrend(n=420, seed=3):
     return synth(n, seed=seed, drift=0.0015, vol=0.01)
@@ -422,6 +435,18 @@ def test_scanner_expectancy_gate_and_minimum_sample(monkeypatch):
     small = {**good, "n": 5}
     r = scanner.scan(frames, c, stats_fn=lambda s: small).candidates[0]
     assert r["sample_ok"] is False and "kurang" in r["metrics"]["sampel_statistik"]      # tetap boleh, ukuran minimum
+
+
+def test_scanner_small_sample_does_not_add_expectancy_bonus(monkeypatch):
+    c = cfg()
+    frames = {"BTC/IDR": uptrend()}
+    patch_strategy(monkeypatch, lambda f, ctx: [sig_for(f, 0.02, 0.09)])
+    small = {"n": 5, "win_rate": 1.0, "avg_win": 2.0, "avg_loss": 0.0, "expectancy": 4.0}
+    without = scanner.scan(frames, c).candidates[0]
+    with_small = scanner.scan(frames, c, stats_fn=lambda s: small).candidates[0]
+    assert with_small["sample_ok"] is False
+    # Bonus expectancy hanya untuk sampel >= min_sample_trades, bukan sampel 5.
+    assert with_small["metrics"]["score"] == without["metrics"]["score"]
 
 
 def test_scanner_blocks_pump_anomaly_and_disabled_strategies():

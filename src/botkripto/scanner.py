@@ -191,7 +191,8 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
                 if not guard.check_rr(rr, "entry", r).ok:
                     result.reject("slippage_terlalu_besar", pair)
                     continue
-            score = _score(feat, rr, rank.get(pair), exhaustion, stats.get("expectancy") if stats else None)
+            score = _score(feat, rr, rank.get(pair), exhaustion,
+                           stats.get("expectancy") if sample_ok and stats is not None else None)
             cand = {"pair": pair, "df": df, "price": entry, "signal": sig, "strategy": sig.strategy, "rr": round(rr, 3),
                     "regime": regime, "exhaustion": exhaustion, "anomaly": anomaly, "sample_ok": sample_ok,
                     "stats": stats, "liquidity": liq, "mtf": ctx["mtf"], "method_evidence": evidence,
