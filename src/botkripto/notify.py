@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from contextlib import contextmanager
+from typing import Any
 
 import requests
 
@@ -116,16 +117,17 @@ class Notifier:
 
     @staticmethod
     def _poll_retry_delay(failures: int) -> float:
-        return min(60.0, float(2 ** min(max(int(failures), 1), 6)))
+        return min(60.0, float(2 ** min(max(failures, 1), 6)))
 
     # ---------- kirim ----------
     def _post(self, method: str, payload: dict, timeout: int = 15):
         return requests.post(f"https://api.telegram.org/bot{self.token}/{method}", json=payload, timeout=timeout)
 
     def _send_part(self, part: str, use_html: bool, reply_markup: dict | None = None) -> None:
-        payload = {"chat_id": self.chat, "text": part}
+        payload: dict[str, Any] = {"chat_id": self.chat, "text": part}
         if use_html:
-            payload.update(parse_mode="HTML", disable_web_page_preview=True)
+            payload["parse_mode"] = "HTML"
+            payload["disable_web_page_preview"] = True
         if reply_markup:
             payload["reply_markup"] = reply_markup
         for attempt in range(2):
@@ -245,7 +247,7 @@ class Notifier:
                 cq_sender_id = str(cq_from.get("id", ""))
                 if self.user_id and cq_sender_id != self.user_id:
                     continue
-                self._answer_callback_query(cq.get("id"))
+                self._answer_callback_query(str(cq.get("id") or ""))
                 callbacks.append(cq.get("data", ""))
             m = u.get("message") or {}
             if not isinstance(m, dict):

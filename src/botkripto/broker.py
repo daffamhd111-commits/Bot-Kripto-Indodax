@@ -2,6 +2,7 @@
 from decimal import Decimal
 import os
 import time
+from typing import Any, cast
 from dataclasses import dataclass
 from .config import cost_fractions
 
@@ -127,9 +128,9 @@ class IndodaxBroker(BaseBroker):
             raise OrderStatusUnknown(pair, side) from exc
 
     def buy(self, pair, idr_amount, ref_price):
-        ask = self.ex.fetch_ticker(pair).get("ask") or ref_price
-        price = float(self.ex.price_to_precision(pair, ask * 1.002))
-        qty = float(self.ex.amount_to_precision(pair, idr_amount / (price * (1 + self.c["fee_rate"]))))
+        ask = float(self.ex.fetch_ticker(pair).get("ask") or ref_price)
+        price = float(cast(Any, self.ex.price_to_precision(pair, ask * 1.002)))
+        qty = float(cast(Any, self.ex.amount_to_precision(pair, idr_amount / (price * (1 + self.c["fee_rate"])))))
         o = self._wait(self._create_order(pair, "buy", qty, price), pair, "buy")
         filled = float(o.get("filled") or 0)
         if filled <= 0:
@@ -137,11 +138,11 @@ class IndodaxBroker(BaseBroker):
         return self._buy_fill(pair, float(o.get("average") or price), filled)
 
     def sell(self, pair, qty, ref_price, urgent: bool = False):
-        amount = float(self.ex.amount_to_precision(pair, qty))
+        amount = float(cast(Any, self.ex.amount_to_precision(pair, qty)))
         factors = (0.998, 0.990) if urgent else (0.998,)
         for factor in factors:
-            bid = self.ex.fetch_ticker(pair).get("bid") or ref_price
-            price = float(self.ex.price_to_precision(pair, bid * factor))
+            bid = float(self.ex.fetch_ticker(pair).get("bid") or ref_price)
+            price = float(cast(Any, self.ex.price_to_precision(pair, bid * factor)))
             o = self._wait(self._create_order(pair, "sell", amount, price), pair, "sell")
             filled = float(o.get("filled") or 0)
             if filled > 0:
@@ -157,7 +158,7 @@ class IndodaxBroker(BaseBroker):
         free = balance.get("free", {}).get("IDR")
         if free is None:
             raise RuntimeError("saldo IDR bebas tidak tersedia dari bursa")
-        return float(free or 0)
+        return float(cast(Any, free))
 
 
 class IndodaxV2Broker(BaseBroker):
