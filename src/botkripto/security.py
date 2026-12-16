@@ -50,9 +50,10 @@ def sanitize_text(value: str, max_len: int = 300) -> str:
     Kurung sudut diganti agar tidak dapat menutup tag data (</berita>) atau membuka
     tag kontrol (<critical_scratchpad>) dari dalam konten.
     """
-    value = _CONTROL.sub(" ", str(value))
-    value = value.replace("<", "\u2039").replace(">", "\u203a")
-    return re.sub(r"\s+", " ", value).strip()[:max_len]
+    text = value if isinstance(value, str) else str(value)
+    text = _CONTROL.sub(" ", text)
+    text = text.replace("<", "\u2039").replace(">", "\u203a")
+    return re.sub(r"\s+", " ", text).strip()[:max_len]
 
 
 def sanitize_untrusted(obj, max_len: int = 300, depth: int = 0):

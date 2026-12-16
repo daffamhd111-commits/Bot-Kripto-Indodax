@@ -126,11 +126,12 @@ def rotasi(feat: dict, ctx: dict, cfg: dict) -> StrategySignal:
     if (bad := _need(name, feat, regime, "pullback_to_fast_pct")) is not None:
         return bad
     rank, rs = ctx.get("rs_rank"), ctx.get("rs_pct")
+    rs_ready = isinstance(rank, (int, float)) and isinstance(rs, (int, float))
     checks = {
         "rezim tren naik": regime == "tren_naik",
-        "kekuatan relatif vs BTC tersedia": isinstance(rank, (int, float)) and isinstance(rs, (int, float)),
+        "kekuatan relatif vs BTC tersedia": rs_ready,
     }
-    if all(checks.values()):
+    if all(checks.values()) and isinstance(rank, (int, float)) and isinstance(rs, (int, float)):
         checks.update({
             "peringkat kekuatan relatif teratas": rank >= p["rs_rank_min"],
             "lebih kuat dari BTC": rs >= p["rs_min_pct"],

@@ -75,7 +75,7 @@ def resample(df: pd.DataFrame, hours: int) -> pd.DataFrame:
 def closed_only(df: pd.DataFrame, hours: int, now: pd.Timestamp | None = None) -> pd.DataFrame:
     """Buang candle yang belum selesai."""
     now = now or pd.Timestamp.now(tz="UTC")
-    return cast(pd.DataFrame, df[df.index <= now - pd.Timedelta(hours=hours)])
+    return df[df.index <= now - pd.Timedelta(hours=hours)]
 
 
 class Pacer:

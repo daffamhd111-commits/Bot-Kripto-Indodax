@@ -25,8 +25,8 @@ def frame(df: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     close, high, low, vol = df["close"], df["high"], df["low"], df["volume"]
     out = pd.DataFrame(index=df.index)
     out["close"], out["high"], out["low"] = close, high, low
-    fast, slow, regime = sma(cast(pd.Series, close), s["fast"]), sma(cast(pd.Series, close), s["slow"]), sma(cast(pd.Series, close), s["regime"])
-    a, r = atr(df, s["atr_n"]), rsi(cast(pd.Series, close), 14)
+    fast, slow, regime = sma(close, s["fast"]), sma(close, s["slow"]), sma(close, s["regime"])
+    a, r = atr(df, s["atr_n"]), rsi(close, 14)
     out["sma_fast"], out["sma_slow"], out["sma_regime"] = fast, slow, regime
     out["atr"], out["rsi"] = a, r
     out["atr_pct"] = a / close

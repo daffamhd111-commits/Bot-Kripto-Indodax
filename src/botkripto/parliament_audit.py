@@ -13,9 +13,10 @@ from .config import cost_fractions
 def record_veto(store, pair: str, sig, price: float, reason: str, session: dict | None = None) -> None:
     """Catat sinyal BUY yang diveto agar hasil hipotetisnya dapat dinilai kemudian."""
     reward = 2 * sig.atr_pct
+    reason_text = reason if isinstance(reason, str) else str(reason)
     store.log(pair, "veto_audit", {
         "price": price, "signal_price": sig.price, "stop": sig.stop_price,
-        "target": price * (1 + reward), "reason": str(reason)[:300],
+        "target": price * (1 + reward), "reason": reason_text[:300],
         "decision": (session or {}).get("decision"), "rounds": (session or {}).get("rounds"),
         "majelis_ganda": (session or {}).get("majelis_ganda"), "vendors": (session or {}).get("vendors"),
     })
