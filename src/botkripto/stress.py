@@ -12,14 +12,15 @@ from types import SimpleNamespace
 from . import guard
 from .config import cost_fractions
 from .risk import RiskManager
+from .signals import Signal
 from .store import Position, Store
 
 GAPS = (10, 15, 20, 30)
 
 
-def _signal(price: float, stop_pct: float, cost: float):
-    return SimpleNamespace(action="buy", price=price, stop_price=price * (1 - stop_pct), stop_pct=stop_pct,
-                           atr_pct=max(stop_pct / 2, cost * 2), reason="uji stres", indicators={}, target_1=None)
+def _signal(price: float, stop_pct: float, cost: float) -> Signal:
+    return Signal(action="buy", price=price, stop_price=price * (1 - stop_pct), stop_pct=stop_pct,
+                  atr_pct=max(stop_pct / 2, cost * 2), reason="uji stres", indicators={})
 
 
 def _fill_positions(cfg: dict, stop_pct: float, n_max: int) -> tuple[list[float], RiskManager, Store]:
@@ -27,7 +28,7 @@ def _fill_positions(cfg: dict, stop_pct: float, n_max: int) -> tuple[list[float]
     store = Store()
     rm = RiskManager(cfg, store)
     cost = cost_fractions(cfg)["roundtrip"]
-    amounts = []
+    amounts: list[float] = []
     for k in range(n_max):
         sig = _signal(100.0, stop_pct, cost)
         dec = rm.size_entry(sig, cfg["capital_idr"] - sum(amounts), len(store.positions()), 0.0, "stres", 100.0, 0.0, 1.0, [])
