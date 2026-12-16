@@ -50,7 +50,7 @@ flowchart TD
 | Operasi | `notify.py`, `chat.py`, `watchdog.py`, `deadman.py`, `scripts/*.ps1` | Telegram (long-poll, format HTML, redaksi, backoff polling sampai 60 detik); runner mengirim ringkasan scan dan hasil kandidat Parlemen dengan membedakan rekomendasi dari order. Chat, pengawas detak, Deadman (tidak terpasang), skrip PowerShell. |
 | Keandalan operasi | `operations.py`, `health.py`, `observability.py`, `scripts/backup_bot.ps1`, `docs/OPERATIONS.md` | Integritas, backup konsisten, restore tervalidasi ke target baru, retensi audit `decisions`; health check baca-saja; log JSON + correlation ID + metrik health/risiko/AI/data dengan redaksi. Restore ke database live tetap prosedur manual. |
 | Deployabilitas | `Dockerfile`, `.dockerignore`, `scripts/install_windows_service.ps1`, `scripts/uninstall_windows_service.ps1` | Image non-root dengan health check, service Windows manual-start; default paper/select, live tidak diaktifkan otomatis. |
-| CI | `.github/workflows/quality.yml`, `pyproject.toml` | pytest (3.10/3.12), kompilasi, Pyrefly batas antarlapisan, `pip-audit`, pemindaian secret Gitleaks. |
+| CI | `.github/workflows/quality.yml`, `pyproject.toml` | pytest (3.10/3.12), kompilasi, Pyrefly seluruh `src`, `pip-audit`, pemindaian secret Gitleaks. |
 | Keamanan | `security.py` | `redact`/`redact_keys`, `sanitize_*`, `is_safe_base_url`. Dipakai semua lapisan. |
 | Penyimpanan | `store.py` | SQLite: posisi, trade, log keputusan, kv, status HALT; skema berversi (`PRAGMA user_version`) dengan migrasi idempoten. |
 | Tidak terpasang | `sentiment.py` (nonaktif), `deadman.py` | Lihat bagian 12. |

@@ -8,7 +8,7 @@ Semua contoh memakai PowerShell dari akar repo.
 Sebelum merge, CI menjalankan:
 
 - kompilasi `src`;
-- Pyrefly pada batas antarlapisan (`adapters`, `ai_panel`, `execution`, `risk_engine`), modul observability/config/health/operations, dan `runner.py`;
+- Pyrefly pada seluruh `src` (`pyrefly check src`);
 - seluruh pytest pada Python 3.10 dan 3.12;
 - `pip-audit` untuk kerentanan dependensi;
 - pemindaian secret Gitleaks.
@@ -21,13 +21,13 @@ Lokal:
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m compileall -q src
-.\.venv\Scripts\pyrefly.exe check src\botkripto\adapters src\botkripto\ai_panel src\botkripto\execution src\botkripto\risk_engine src\botkripto\observability.py src\botkripto\config_validation.py src\botkripto\health.py src\botkripto\operations.py src\botkripto\runner.py
+.\.venv\Scripts\pyrefly.exe check src
 .\.venv\Scripts\python.exe -m pytest -q
 pip-audit --skip-editable --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
 ```
 
-Pyrefly saat ini menjadi gerbang wajib pada batas antarlapisan dan modul operasi baru. Modul lain masih memiliki
-diagnostik tipe yang diperbaiki bertahap; jangan mengklaim seluruh `src` bersih sebelum `pyrefly check src` benar-benar 0 error.
+Pyrefly kini menjadi gerbang wajib untuk seluruh `src`. Kondisi terakhir: `pyrefly check src` = 0 error dan 0 warning.
+Bila menambah modul baru, jangan menurunkan gerbang ini; perbaiki tipe, jangan melebarkan pengecualian.
 
 **Catatan pip-audit:** `orjson` (transitif via `anthropic`→`propcache`) melaporkan kerentanan
 `PYSEC-2026-4403/4405/4406` di semua versi ≥3.11.9, yang diperlukan `propcache`. Tidak ada versi `orjson` yang aman
