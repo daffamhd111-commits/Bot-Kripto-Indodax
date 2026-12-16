@@ -9,6 +9,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from typing import Any, cast
 import requests
 from . import security
 from .ai_resilient_client import ProviderNode, ResilientLLMRouter, vendor_of
@@ -360,12 +361,14 @@ class DeepSeekAnalyst:
                 timeout_sec=float(self.cfg.get("timeout_seconds", 25)),
                 force_ipv4=os.environ.get("FORCE_IPV4", "true").lower() == "true",
                 use_system_ssl=os.environ.get("USE_SYSTEM_SSL", "true").lower() == "true",
-                **({"cooldown_hard": float(self.cfg.get("cooldown_hard_seconds", 900)),
+                **cast(Any, {"cooldown_hard": float(self.cfg.get("cooldown_hard_seconds", 900)),
                     "cooldown_rate": float(self.cfg.get("cooldown_rate_seconds", 90)),
                     "cooldown_soft": float(self.cfg.get("cooldown_soft_seconds", 45))}
                    if self.router_factory is ResilientLLMRouter else {}),
             )
             self._router_signature = nodes
+        if self._router_instance is None:
+            raise RuntimeError("Router AI tidak terinisialisasi")
         return self._router_instance
 
     def chat_configured(self) -> bool:
@@ -531,8 +534,8 @@ class ClaudeAnalyst:
                       messages=[{"role": "user", "content": prompt}])
         effort = self.cfg.get("effort")  # low|medium|high|xhigh|max; kosong = default model
         if effort:
-            kwargs["output_config"] = {"effort": effort}
-        resp = self._client().messages.create(**kwargs)
+            kwargs["output_config"] = cast(Any, {"effort": effort})
+        resp = self._client().messages.create(**cast(Any, kwargs))
         text = _text_from_blocks(resp.content)
         if not text:
             reason = getattr(resp, "stop_reason", None)
@@ -630,8 +633,11 @@ class GeminiAnalyst:
             config["response_mime_type"] = "application/json"
         level = self.cfg.get("thinking_level")  # Gemini 4: LOW|MEDIUM|HIGH (Hydrogen default HIGH)
         if level:
-            config["thinking_config"] = {"thinking_level": str(level).upper()}
-        resp = self._client().models.generate_content(model=self._model(), contents=prompt, config=config)
+            config["thinking_config"] = cast(Any, {"thinking_level": str(level).upper()})
+        model_name = self._model()
+        if model_name is None:
+            raise RuntimeError("GEMINI_MODEL belum diatur")
+        resp = self._client().models.generate_content(model=model_name, contents=prompt, config=cast(Any, config))
         text = (getattr(resp, "text", None) or "").strip()
         if not text:
             candidates = getattr(resp, "candidates", None) or []
@@ -784,6 +790,8 @@ class KimiAnalyst:
                     time.sleep(min(max(delay, 2.0 * (2 ** attempt)), 20.0))
                     continue
             break
+        if response is None:
+            raise RuntimeError("Kimi API tidak merespons setelah semua percobaan")
         if response.status_code >= 400:
             detail, etype = self._error_info(response)
             hint = self.HINTS.get(response.status_code, "")
@@ -936,7 +944,7 @@ class Analyst:
             return []
         if not universe or not self.cfg.get("enabled", True) or not self.providers:
             return []
-        maximum = max(1, int(max_proposals))
+        maximum = max(1, max_proposals)
         cap = max(1, int(propose_cfg.get("scan_universe_max", 25)))
         summary = []
         for item in universe[:cap]:
@@ -1042,6 +1050,8 @@ class Analyst:
             "external_context": {k: ctx.get(k) for k in ("headlines", "fear_greed", "btc_usd", "hard_flags", "as_of_utc")
                                  if k in ctx},
         }
+        if self.parliament is None:
+            return Verdict(False, 0.0, 0.0, "parlemen tidak tersedia", [], {})
         result = self.parliament.convene(Task("trade", data=data))
         allow = result.decision == "BUY" and result.position_size_factor > 0
         reason = (f"parlemen {result.decision} ({result.rounds} babak, {len(result.quorum)} kursi"
@@ -1059,16 +1069,20 @@ class Analyst:
         """Tinjauan posisi terbuka oleh parlemen (hanya mengetatkan stop / menjual lebih awal)."""
         if self.parliament is None:
             return {}
-        return self.parliament.review_positions(infos, ctx)
+        return cast(Any, self.parliament).review_positions(infos, ctx)
 
     def parliament_chat(self, question: str, market_context: dict, history: list[dict] | None = None) -> str:
         """Pertanyaan kripto -> sidang parlemen; balasan siap-Telegram (kuorum, keputusan, argumen per fraksi)."""
         from .parliament_engine import Task, format_session
+        if self.parliament is None:
+            return "Parlemen tidak tersedia."
         result = self.parliament.convene(Task("chat", question=question, data=market_context, history=history or []))
         return format_session(result)
 
     def general_chat(self, question: str, history: list[dict] | None = None) -> str:
         """Pertanyaan non-kripto: satu AI aktif yang paling pintar dan hemat menjawab (tanpa sidang)."""
+        if self.parliament is None:
+            return "Parlemen tidak tersedia."
         return self.parliament.ask_single(question, history or [])[0]
 
     def set_past_mistakes(self, lessons: list) -> None:
