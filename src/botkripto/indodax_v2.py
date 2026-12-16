@@ -74,7 +74,7 @@ class NetworkError(IndodaxError):
 # ----------------------------------------------------------------------------- simbol, kuantisasi, ID
 def to_v2_symbol(pair: str) -> str:
     """Konversi simbol internal ('BTC/IDR') ke simbol TAPI v2 ('btcidr'). Tolak non-IDR."""
-    raw = str(pair or "").strip().upper()
+    raw = (pair or "").strip().upper()
     if "/" not in raw:
         raise OrderRejectedError(f"format pasangan tidak valid: {pair!r}")
     base, quote = raw.split("/", 1)
@@ -85,7 +85,7 @@ def to_v2_symbol(pair: str) -> str:
 
 def from_v2_symbol(symbol: str) -> str:
     """Konversi simbol TAPI v2 ('btcidr' / 'BTCIDR') ke simbol internal ('BTC/IDR')."""
-    raw = str(symbol or "").strip().upper()
+    raw = (symbol or "").strip().upper()
     if not raw.endswith("IDR") or len(raw) < 4:
         raise OrderRejectedError(f"simbol V2 bukan pasangan IDR: {symbol!r}")
     return f"{raw[:-3]}/IDR"
@@ -127,7 +127,7 @@ def format_decimal(value: Decimal) -> str:
 
 def make_client_order_id(now_ms: int) -> str:
     """Buat clientOrderId unik <= 36 karakter ([A-Za-z0-9_-])."""
-    cid = f"bk-{int(now_ms)}-{secrets.token_hex(3)}"
+    cid = f"bk-{now_ms}-{secrets.token_hex(3)}"
     if not _CLIENT_ID_RE.match(cid):
         raise ValueError("clientOrderId tidak memenuhi aturan karakter")
     return cid
@@ -168,7 +168,7 @@ def build_signed_request(
     recv_window: int = 5000,
 ) -> PreparedRequest:
     """Bangun permintaan TAPI v2 bertanda tangan dengan payload persis sama dengan yang dikirim."""
-    clean_base = str(base_url or "").strip().rstrip("/")
+    clean_base = (base_url or "").strip().rstrip("/")
     if not clean_base or not security.is_safe_base_url(clean_base):
         raise IndodaxError("URL Indodax V2 wajib menggunakan HTTPS")
     if not api_key or not secret_key:
@@ -188,7 +188,7 @@ def build_signed_request(
         ts = int(now_ms if now_ms is not None else time.time() * 1000)
         ordered.append(("timestamp", str(ts)))
     if "recvWindow" not in seen and recv_window:
-        ordered.append(("recvWindow", str(int(recv_window))))
+        ordered.append(("recvWindow", str(recv_window)))
 
     encoded = urlencode(ordered)
     sig = sign(secret_key, encoded, algorithm)
@@ -254,7 +254,7 @@ class IndodaxV2Client:
         force_ipv4: bool | None = None,
         use_system_ssl: bool | None = None,
     ):
-        clean_base = str(base_url or "").strip().rstrip("/")
+        clean_base = (base_url or "").strip().rstrip("/")
         if not clean_base or not security.is_safe_base_url(clean_base):
             raise IndodaxError("v2_base_url Indodax wajib HTTPS dan tidak boleh kosong")
         if not signature_alg or signature_alg.strip().lower() not in ("sha256", "sha512"):
@@ -263,8 +263,8 @@ class IndodaxV2Client:
         self.api_key = api_key
         self.secret_key = secret_key
         self.signature_alg = signature_alg.strip().lower()
-        self.recv_window_ms = int(recv_window_ms)
-        self.max_clock_skew_ms = int(max_clock_skew_ms)
+        self.recv_window_ms = recv_window_ms
+        self.max_clock_skew_ms = max_clock_skew_ms
         self.timeout_seconds = max(1.0, float(timeout_seconds))
         self.time_provider = time_provider or (lambda: int(time.time() * 1000))
         self.sleep_fn = sleep_fn
@@ -303,7 +303,7 @@ class IndodaxV2Client:
         self._client.close()
 
     def _redact_secret_text(self, text: str) -> str:
-        out = str(text or "")
+        out = (text or "")
         for s in (self.api_key, self.secret_key):
             if s:
                 out = out.replace(s, "[redacted]")
@@ -442,13 +442,13 @@ class IndodaxV2Client:
         if order_id is not None:
             params["orderId"] = str(order_id)
         elif client_order_id is not None:
-            params["origClientOrderId"] = str(client_order_id)
+            params["origClientOrderId"] = client_order_id
         else:
             raise ValueError("order_id atau client_order_id wajib diisi")
         return self._request("GET", "/api/v2/order", params=params, bucket="get_order")
 
     def order_histories(self, pair: str, limit: int = 100) -> list[dict]:
-        params = {"symbol": to_v2_symbol(pair), "limit": int(limit)}
+        params = {"symbol": to_v2_symbol(pair), "limit": limit}
         res = self._request("GET", "/api/v2/order/histories", params=params, bucket="order_histories")
         return res.get("data", []) if isinstance(res, dict) else res
 
@@ -459,11 +459,11 @@ class IndodaxV2Client:
         client_order_id: str | None = None,
         limit: int = 500,
     ) -> list[dict]:
-        params: dict[str, object] = {"symbol": to_v2_symbol(pair), "limit": int(limit)}
+        params: dict[str, object] = {"symbol": to_v2_symbol(pair), "limit": limit}
         if order_id is not None:
-            params["orderId"] = str(order_id)
+            params["orderId"] = order_id
         if client_order_id is not None:
-            params["clientOrderId"] = str(client_order_id)
+            params["clientOrderId"] = client_order_id
         res = self._request("GET", "/api/v2/myTrades", params=params, bucket="myTrades")
         return res.get("data", []) if isinstance(res, dict) else res
 
@@ -499,7 +499,7 @@ class IndodaxV2Client:
         if order_id is not None:
             params["orderId"] = str(order_id)
         elif client_order_id is not None:
-            params["origClientOrderId"] = str(client_order_id)
+            params["origClientOrderId"] = client_order_id
         else:
             raise ValueError("order_id atau client_order_id wajib diisi")
         return self._request("DELETE", "/api/v2/order", params=params, bucket=f"cancel:{params['symbol']}")
