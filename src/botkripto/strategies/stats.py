@@ -9,6 +9,7 @@ candle utama dan candle 1 jam live tidak tersedia di CSV standar. Backtest ini b
 from __future__ import annotations
 
 import math
+from typing import cast
 
 import pandas as pd
 
@@ -23,7 +24,7 @@ def _rs_series(df: pd.DataFrame, btc_df: pd.DataFrame | None, n: int = 20) -> pd
         return None
     pair = df["close"].pct_change(n) * 100
     btc = btc_df["close"].reindex(df.index, method="ffill").pct_change(n) * 100
-    return pair - btc
+    return cast(pd.Series, pair - btc)
 
 
 def _mtf_rows(df: pd.DataFrame, cfg: dict) -> list[dict]:
@@ -37,16 +38,16 @@ def _mtf_rows(df: pd.DataFrame, cfg: dict) -> list[dict]:
         daily_up = ((daily_features["close"] > daily_features["sma_fast"])
                     & (daily_features["sma_fast"] > daily_features["sma_slow"]))
         daily_valid = daily_features["sma_slow"].notna()
-        daily_closed = pd.DatetimeIndex(daily.index + pd.Timedelta(days=1))
+        daily_closed = pd.DatetimeIndex(daily.index) + pd.Timedelta(days=1)
     except (TypeError, ValueError):
         daily, daily_up, daily_valid, daily_closed = None, None, None, None
 
     hours = float(cfg.get("timeframe_hours", 4))
     out = []
     for i, index in enumerate(df.index):
-        aligned = int(bool(main_up.iloc[i])) if pd.notna(main_up.iloc[i]) else 0
+        aligned = int(main_up.iloc[i]) if pd.notna(main_up.iloc[i]) else 0
         available = 1
-        if daily is not None and daily_closed is not None:
+        if daily is not None and daily_closed is not None and daily_valid is not None and daily_up is not None:
             try:
                 bar_end = index + pd.Timedelta(hours=hours)
                 j = daily_closed.searchsorted(bar_end, side="right") - 1
@@ -77,9 +78,11 @@ def simulate(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFrame 
     mtf = _mtf_rows(df, cfg)
     n = len(df) if end is None else min(end, len(df))
     i = max(warm, start or warm)
-    trades, pos, pending = [], None, None
+    trades: list[dict] = []
+    pos: dict | None = None
+    pending: tuple | None = None
     rank_values = rs_rank_series.reindex(df.index) if rs_rank_series is not None else None
-    ts_of = lambda k: df.index[k].timestamp()
+    ts_of = lambda k: pd.Timestamp(df.index[k]).timestamp()
 
     while i < n:
         feat = features.row(fr, i)
@@ -87,7 +90,7 @@ def simulate(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFrame 
             chosen, signal_i = pending
             pending = None
             if i == signal_i + 1:
-                entry_px = float(df["open"].iloc[i]) * (1 + costs["slip"])
+                entry_px = float(df["open"].to_numpy(dtype=float)[i]) * (1 + costs["slip"])
                 stop = entry_px * (1 - chosen.stop_pct)
                 rr = guard.reward_risk(entry_px, stop, chosen.target_1, rt)
                 if (guard.check_price_band(entry_px, chosen.price, r).ok
@@ -114,6 +117,8 @@ def simulate(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFrame 
                             and (evidence["hard_veto"]
                                  or evidence["support"] < int((cfg.get("analysis") or {}).get("min_method_support", 3)))):
                         continue
+                    if sig.target_1 is None:
+                        continue
                     rr = guard.reward_risk(sig.price, sig.stop_price, sig.target_1, rt)
                     if guard.check_rr(rr, "entry", r).ok:
                         pending = (sig, i)
@@ -121,7 +126,7 @@ def simulate(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFrame 
 
         if pos is not None:
             state = pos["state"]
-            o, h, l, c = (float(df[k].iloc[i]) for k in ("open", "high", "low", "close"))
+            o, h, l, c = (float(df[k].to_numpy(dtype=float)[i]) for k in ("open", "high", "low", "close"))
             exit_px, reason = None, ""
             if o <= state["stop"]:
                 exit_px, reason = o, "stop loss (gap)"
@@ -149,7 +154,7 @@ def simulate(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFrame 
                 pos["ret"] += pos["weight"] * (_sell_net(exit_px, costs) / pos["basis"] - 1)
                 ret = pos["ret"]
                 trades.append({"strategy": state["strategy"], "entry_i": pos["entry_i"], "exit_i": i,
-                               "entry_ts": df.index[pos["entry_i"]].isoformat(), "exit_ts": df.index[i].isoformat(),
+                               "entry_ts": pd.Timestamp(df.index[pos["entry_i"]]).isoformat(), "exit_ts": pd.Timestamp(df.index[i]).isoformat(),
                                "entry_price": state["entry"],
                                "bars": i - pos["entry_i"], "ret_pct": ret * 100.0,
                                "r": ret / pos["risk_frac"] if pos["risk_frac"] > 0 else 0.0,
@@ -198,8 +203,11 @@ def volatility_bucket_stats(trades: list[dict], min_sample: int = 30) -> dict:
     )
     grouped = {name: [] for name, _, _ in bands}
     for trade in trades:
+        rank_raw = trade.get("entry_atr_pct_rank")
+        if rank_raw is None:
+            continue
         try:
-            rank = float(trade.get("entry_atr_pct_rank"))
+            rank = float(rank_raw)
         except (TypeError, ValueError):
             continue
         if not math.isfinite(rank) or not 0.0 <= rank <= 100.0:
@@ -214,8 +222,11 @@ def volatility_bucket_stats(trades: list[dict], min_sample: int = 30) -> dict:
         subset = grouped[name]
         momentum = []
         for trade in subset:
+            value_raw = trade.get("entry_momentum_20_pct")
+            if value_raw is None:
+                continue
             try:
-                value = float(trade.get("entry_momentum_20_pct"))
+                value = float(value_raw)
             except (TypeError, ValueError):
                 continue
             if math.isfinite(value):
@@ -243,7 +254,7 @@ def walk_forward(df: pd.DataFrame, cfg: dict, strategies=None, btc_df: pd.DataFr
         b = len(df) if k == folds - 1 else a + size
         trades = [t for t in simulate(df, cfg, strategies, btc_df, start=a, end=b, rs_rank_series=rs_rank_series)
                   if a <= t["entry_i"] < b]
-        out_folds.append({"fold": k + 1, "from": df.index[a].isoformat(), "to": df.index[b - 1].isoformat(),
+        out_folds.append({"fold": k + 1, "from": pd.Timestamp(df.index[a]).isoformat(), "to": pd.Timestamp(df.index[b - 1]).isoformat(),
                           **stats_from_trades(trades, min_sample)})
         pooled += trades
     active = [f for f in out_folds if f["n"] > 0]
