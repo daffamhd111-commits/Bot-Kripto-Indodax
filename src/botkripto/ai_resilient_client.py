@@ -11,6 +11,7 @@ import socket
 import ssl
 import threading
 import time
+from typing import Any, cast
 from urllib.parse import urlsplit
 from urllib.request import getproxies
 
@@ -125,7 +126,7 @@ class ResilientLLMRouter:
         self.use_system_ssl = use_system_ssl
         self.cooldown_hard, self.cooldown_rate, self.cooldown_soft = cooldown_hard, cooldown_rate, cooldown_soft
         self.clock = clock
-        self.max_model_discovery = max(0, int(max_model_discovery))
+        self.max_model_discovery = max(0, max_model_discovery)
         self._http_clients = {}
         self._cool_until: dict[tuple, float] = {}
         self._model_override: dict[tuple, str] = {}
@@ -235,19 +236,20 @@ class ResilientLLMRouter:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "max_tokens": int(max_tokens),
+            "max_tokens": max_tokens,
         }
         if json_mode and node.json_mode:
-            kwargs["response_format"] = {"type": "json_object"}
+            kwargs["response_format"] = cast(Any, {"type": "json_object"})
         if node.reasoning_effort:
-            kwargs["extra_body"] = {"reasoning_effort": node.reasoning_effort}
+            kwargs["extra_body"] = cast(Any, {"reasoning_effort": node.reasoning_effort})
         host = (urlsplit(node.base_url).hostname or "").lower()
         if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
-            kwargs["extra_headers"] = {"X-OpenRouter-Title": os.environ.get("OPENROUTER_APP_TITLE", "bot-kripto")}
+            extra_headers: dict[str, str] = {"X-OpenRouter-Title": os.environ.get("OPENROUTER_APP_TITLE", "bot-kripto")}
             referer = os.environ.get("OPENROUTER_HTTP_REFERER")
             if referer:
-                kwargs["extra_headers"]["HTTP-Referer"] = referer
-        response = self._openai_client(node).chat.completions.create(**kwargs)
+                extra_headers["HTTP-Referer"] = referer
+            kwargs["extra_headers"] = cast(Any, extra_headers)
+        response = self._openai_client(node).chat.completions.create(**cast(Any, kwargs))
         content = response.choices[0].message.content
         if not isinstance(content, str) or not content.strip():
             raise RuntimeError(f"jawaban kosong (finish_reason={response.choices[0].finish_reason})")
@@ -361,7 +363,7 @@ class ResilientLLMRouter:
                             raw_socket = None
                     tcp_tls_ok = True
                     break
-                except (OSError, ssl.SSLError) as exc:
+                except OSError as exc:
                     last_error = f"{type(exc).__name__}: {exc}"
                 finally:
                     if raw_socket is not None:
