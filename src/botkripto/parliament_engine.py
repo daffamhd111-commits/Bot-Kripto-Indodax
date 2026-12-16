@@ -20,6 +20,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Any, cast
 
 from . import security
 
@@ -451,7 +452,7 @@ class CryptoParliament:
         self.root_cfg = root_cfg or {}
         by_id = {f["id"]: f for f in DEFAULT_FACTIONS}
         raw = self.cfg.get("factions") or DEFAULT_FACTIONS
-        self.factions = [Faction(**{**by_id.get(f.get("id"), {}), **f}) if isinstance(f, dict) else f for f in raw]
+        self.factions = [Faction(**cast(Any, {**by_id.get(cast(str, f.get("id")), {}), **f})) if isinstance(f, dict) else f for f in raw]
         self.health = health or ProviderHealth(
             hard=float(self.cfg.get("cooldown_hard_seconds", 900)),
             rate=float(self.cfg.get("cooldown_rate_seconds", 120)),
@@ -739,7 +740,11 @@ class CryptoParliament:
                 reports[seat.key]["r2"] = self._r2_view(outcome)
             lost = [s for s, _ in ok_seats if r2[s.key].status == "inactive"]
             bad = [s for s, _ in ok_seats if r2[s.key].status == "invalid"]
-            vetoes = [s for s, _ in ok_seats if r2[s.key].status == "ok" and r2[s.key].data["vote"] == "VETO"]
+            vetoes = []
+            for s, _ in ok_seats:
+                o = r2[s.key]
+                if o.status == "ok" and o.data is not None and o.data.get("vote") == "VETO":
+                    vetoes.append(s)
             if lost:
                 decision, why = "HOLD", "kuorum berubah di tengah Babak 2 (" + ", ".join(s.name for s in lost) + " gugur): fail-closed"
             elif bad:
@@ -751,9 +756,9 @@ class CryptoParliament:
         size = 0.0
         if decision == "BUY":
             if r2:
-                size = min(o.data["agreed_position_multiplier"] for o in r2.values() if o.status == "ok")
+                size = min(cast(Any, o.data)["agreed_position_multiplier"] for o in r2.values() if o.status == "ok" and o.data is not None)
             else:
-                size = min(o.data["position_size_multiplier"] for _, o in outcomes if o.status == "ok")
+                size = min(cast(Any, o.data)["position_size_multiplier"] for _, o in outcomes if o.status == "ok" and o.data is not None)
         # Terapkan kalibrasi bobot fraksi (skor Brier) hanya jika bobot telah berubah dari default
         if result.faction_weighted_size is not None and any(
                 w != 1.0 for w in self.faction_weights.values()):
@@ -880,6 +885,9 @@ class CryptoParliament:
         if outcome.status != "ok":
             return {"status": outcome.status, "reason": security.redact(outcome.reason, 160)}
         d = outcome.data
+        if d is None:
+            return {"status": "ok", "vote": "HOLD", "agreed_position_multiplier": 1.0,
+                    "amendment": "", "key_arguments": [], "risk_considerations": "", "answer": ""}
         return {"status": "ok", "vote": d["vote"], "agreed_position_multiplier": d["agreed_position_multiplier"],
                 "amendment": d["amendment"], "key_arguments": d["key_arguments"],
                 "risk_considerations": d["risk_considerations"], "answer": d["answer"]}
@@ -891,10 +899,14 @@ class CryptoParliament:
                 "provider": outcome.used.get("provider", ""), "vendor": outcome.used.get("vendor", "")}
         if outcome.status == "ok":
             d = outcome.data
-            base.update(vote=d["vote"], confidence=d["confidence"], size=d["position_size_multiplier"],
-                        harga_limit=d.get("harga_limit"), ttl_menit=d.get("ttl_menit"), target_1=d.get("target_1"),
-                        key_arguments=d["key_arguments"], risk_considerations=d["risk_considerations"],
-                        flags=d["risk_flags"], answer=d["answer"])
+            if d is None:
+                base.update(vote="HOLD", confidence=0.0, size=1.0, harga_limit=None, ttl_menit=None,
+                            target_1=None, key_arguments=[], risk_considerations="", flags=[], answer="")
+            else:
+                base.update(vote=d["vote"], confidence=d["confidence"], size=d["position_size_multiplier"],
+                            harga_limit=d.get("harga_limit"), ttl_menit=d.get("ttl_menit"), target_1=d.get("target_1"),
+                            key_arguments=d["key_arguments"], risk_considerations=d["risk_considerations"],
+                            flags=d["risk_flags"], answer=d["answer"])
         else:
             base["reason"] = security.redact(outcome.reason, 200)
         return base
@@ -1021,7 +1033,7 @@ class CryptoParliament:
 
 # ----------------------------------------------------------------------------- format Telegram
 def _short(text: str, n: int = 170) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    text = re.sub(r"\s+", " ", text or "").strip()
     return text if len(text) <= n else text[: n - 1] + "\u2026"
 
 
