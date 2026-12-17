@@ -195,6 +195,16 @@ ai:
           key_envs: [DEEPSEEK_FALLBACK2_KEY, GEMINI_API_KEY]
           model_envs: [DEEPSEEK_FALLBACK2_MODEL]
           default_model: gemini-2.5-flash
+    nemotron:
+      enabled: false             # nyalakan ke true setelah isi NEMOTRON_API_KEY di .env
+      chat_enabled: true         # Nemotron dapat ikut diskusi chat tanpa mengubah gerbang trading
+      model_env: NEMOTRON_MODEL
+      api_key_env: NEMOTRON_API_KEY
+      base_url_env: NEMOTRON_BASE_URL
+      default_base_url: https://integrate.api.nvidia.com/v1
+      default_model: nvidia/nemotron-3-5-super-vl
+      timeout_seconds: 90
+      retries: 2
 
 parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengambilalihan mandat otomatis
   enabled: true                  # false = kembali ke panel lama

@@ -859,6 +859,139 @@ class KimiAnalyst:
             raise RuntimeError(f"panggilan chat Kimi gagal ({_provider_error(exc)})") from exc
 
 
+class NemotronAnalyst:
+    """Adapter NVIDIA Nemotron 3.5 Super VL via NIM (OpenAI-compatible Chat Completions).
+
+    Endpoint default: https://integrate.api.nvidia.com/v1/chat/completions
+    Auth: Bearer token dari NVIDIA API (platform.nvidia.com / build.nvidia.com).
+    Model default: nvidia/nemotron-3-5-super-vl.
+    """
+
+    name = "nemotron"
+    DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1"
+    HINTS = {
+        401: "kunci NVIDIA ditolak: cek NEMOTRON_API_KEY dan pastikan saldo NIM mencukupi",
+        403: "akses ditolak: model NIM mungkin perlu disetujui terlebih dahulu di build.nvidia.com",
+        404: "model tidak ditemukan: cek NEMOTRON_MODEL (GET /v1/models) dan wilayah akun",
+        429: "batas laju NIM tercapai: kurangi provider Nemotron atau naikkan batas laju",
+    }
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+
+    def _api_key(self):
+        return (os.environ.get(self.cfg.get("api_key_env", "NEMOTRON_API_KEY"))
+                or os.environ.get("NEMOTRON_API_KEY"))
+
+    def chat_configured(self) -> bool:
+        return bool(os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL")) and self._api_key())
+
+    def _generate(self, system: str, prompt: str, kind: str = "chat") -> str:
+        model = (os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL"))
+                 or self.cfg.get("default_model", ""))
+        api_key = self._api_key()
+        if not model or not api_key:
+            raise RuntimeError("Nemotron belum dikonfigurasi (NEMOTRON_API_KEY dan NEMOTRON_MODEL)")
+        base_url = (os.environ.get(self.cfg.get("base_url_env", "NEMOTRON_BASE_URL"))
+                    or self.cfg.get("default_base_url", self.DEFAULT_BASE_URL)).rstrip("/")
+        payload = {"model": model, "messages": [
+            {"role": "system", "content": system}, {"role": "user", "content": prompt},
+        ], "max_completion_tokens": _tokens(self.cfg, kind)}
+        attempts = 1 + max(0, int(self.cfg.get("retries", 2)))
+        response = None
+        for attempt in range(attempts):
+            last = attempt + 1 >= attempts
+            try:
+                response = requests.post(
+                    f"{base_url}/chat/completions",
+                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                    json=payload, timeout=self.cfg.get("timeout_seconds", 90))
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                if last:
+                    raise RuntimeError(f"Nemotron API tidak terjangkau ({type(exc).__name__})") from exc
+                time.sleep(2 * (attempt + 1))
+                continue
+            status = response.status_code
+            retryable = status in (429, 500, 502, 503, 504)
+            if retryable and not last:
+                delay = 0.0
+                try:
+                    delay = float((getattr(response, "headers", {}) or {}).get("Retry-After", 0))
+                except (TypeError, ValueError):
+                    pass
+                time.sleep(min(max(delay, 2.0 * (2 ** attempt)), 20.0))
+                continue
+            break
+        if response is None:
+            raise RuntimeError("Nemotron API tidak merespons setelah semua percobaan")
+        if response.status_code >= 400:
+            detail = ""
+            try:
+                body = response.json()
+                err = body.get("error", {}) if isinstance(body, dict) else {}
+                if isinstance(err, dict):
+                    detail = security.redact(str(err.get("message", "")), 160)
+            except (ValueError, AttributeError):
+                pass
+            hint = self.HINTS.get(response.status_code, "")
+            parts = [p for p in (str(response.status_code), detail, hint) if p]
+            raise RuntimeError(f"Nemotron API HTTP " + " | ".join(parts))
+        body = response.json()
+        try:
+            choice = body["choices"][0]
+            text = choice["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("respons Nemotron tidak berisi jawaban chat") from exc
+        if isinstance(text, list):
+            text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
+        if not isinstance(text, str) or not text.strip():
+            raise RuntimeError("Nemotron memberi jawaban kosong")
+        return text.strip()
+
+    def complete(self, system: str, prompt: str, kind: str = "decision", json_mode: bool = False) -> Completion:
+        return Completion(self._generate(system, prompt, kind), "nemotron",
+                          os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL"), ""),
+                          "nvidia", "nemotron")
+
+    def review(self, pair: str, sig, ctx: dict) -> Verdict:
+        try:
+            return parse_verdict(self._generate(SYSTEM, build_prompt(pair, sig, ctx), "decision"))
+        except Exception as exc:
+            return veto(f"panggilan Nemotron gagal: {_provider_error(exc)}")
+
+    def critique(self, pair: str, sig, ctx: dict, peer) -> Verdict:
+        prompt = build_prompt(pair, sig, ctx) + "\n" + _peer_review_text(peer)
+        try:
+            return parse_verdict(self._generate(SYSTEM, prompt, "decision"))
+        except Exception as exc:
+            return veto(f"kritik Nemotron gagal: {_provider_error(exc)}")
+
+    def select(self, candidates, ctx, maximum, peer=None) -> CandidateRecommendation:
+        prompt = build_candidates_prompt(candidates, ctx, maximum, peer)
+        try:
+            return parse_recommendation(self._generate(SELECTION_SYSTEM, prompt, "decision"),
+                                        [candidate["pair"] for candidate in candidates], maximum)
+        except Exception as exc:
+            return CandidateRecommendation(reason=f"pemilihan Nemotron gagal: {_provider_error(exc)}")
+
+    def propose_candidates(self, ctx: dict, maximum: int) -> CandidateRecommendation:
+        rows = ctx.get("ai_scan_universe") or []
+        allowed = [str(row.get("pair")) for row in rows if row.get("pair")]
+        if not allowed:
+            return CandidateRecommendation(reason="tidak ada kandidat pasar untuk diusulkan")
+        try:
+            return parse_proposals(self._generate(PROPOSAL_SYSTEM, build_proposal_prompt(rows, ctx, maximum),
+                                                  "decision"), allowed, maximum)
+        except Exception as exc:
+            return CandidateRecommendation(reason=f"usulan Nemotron gagal: {_provider_error(exc)}")
+
+    def chat(self, question: str, market_context: dict, history: list[dict]) -> str:
+        try:
+            return self._generate(_chat_system(market_context), build_chat_prompt(question, market_context, history), "chat")
+        except Exception as exc:
+            raise RuntimeError(f"panggilan chat Nemotron gagal ({_provider_error(exc)})") from exc
+
+
 class Analyst:
     """Fasad panel multi-penyedia yang kompatibel dengan pemanggil bot lama."""
 
@@ -885,6 +1018,8 @@ class Analyst:
                 provider = KimiAnalyst(merged)
             elif name == "deepseek":
                 provider = DeepSeekAnalyst(merged)
+            elif name == "nemotron":
+                provider = NemotronAnalyst(merged)
             else:
                 raise ValueError(f"penyedia AI tidak dikenal: {name}")
             if trading_enabled:
