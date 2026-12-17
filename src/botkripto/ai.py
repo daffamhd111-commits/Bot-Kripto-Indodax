@@ -881,7 +881,8 @@ class NemotronAnalyst:
 
     def _api_key(self):
         return (os.environ.get(self.cfg.get("api_key_env", "NEMOTRON_API_KEY"))
-                or os.environ.get("NEMOTRON_API_KEY"))
+                or os.environ.get("NEMOTRON_API_KEY")
+                or os.environ.get("NVIDIA_API_KEY"))
 
     def chat_configured(self) -> bool:
         return bool(os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL")) and self._api_key())
@@ -894,9 +895,15 @@ class NemotronAnalyst:
             raise RuntimeError("Nemotron belum dikonfigurasi (NEMOTRON_API_KEY dan NEMOTRON_MODEL)")
         base_url = (os.environ.get(self.cfg.get("base_url_env", "NEMOTRON_BASE_URL"))
                     or self.cfg.get("default_base_url", self.DEFAULT_BASE_URL)).rstrip("/")
+        # Mode berpikir: default nyala untuk chat, mati untuk decision/quick (JSON rapi, tidak takut
+        # token reasoning habis seperti kasus Claude di masa lalu).
+        default_thinking = {"decision": False, "chat": True, "quick": False}.get(kind, False)
+        enable_thinking = bool(self.cfg.get("enable_thinking", default_thinking))
         payload = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
-        ], "max_completion_tokens": _tokens(self.cfg, kind)}
+        ], "max_tokens": _tokens(self.cfg, kind)}
+        if enable_thinking:
+            payload["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
         attempts = 1 + max(0, int(self.cfg.get("retries", 2)))
         response = None
         for attempt in range(attempts):
@@ -945,7 +952,8 @@ class NemotronAnalyst:
         if isinstance(text, list):
             text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
         if not isinstance(text, str) or not text.strip():
-            raise RuntimeError("Nemotron memberi jawaban kosong")
+            hint = " (token reasoning mungkin habis karena enable_thinking; coba naikkan max_tokens atau matikan thinking untuk decision)" if enable_thinking else ""
+            raise RuntimeError(f"Nemotron memberi jawaban kosong{hint}")
         return text.strip()
 
     def complete(self, system: str, prompt: str, kind: str = "decision", json_mode: bool = False) -> Completion:

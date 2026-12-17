@@ -202,9 +202,16 @@ ai:
       api_key_env: NEMOTRON_API_KEY
       base_url_env: NEMOTRON_BASE_URL
       default_base_url: https://integrate.api.nvidia.com/v1
-      default_model: nvidia/nemotron-3-5-super-vl
+      default_model: nvidia/nemotron-3.5-super-vl-120b-a12b
       timeout_seconds: 90
       retries: 2
+      # Mode berpikir (enable_thinking). Nyala untuk chat agar menjelaskan alasan; otomatis mati
+      # untuk decision/quick agar JSON bersih dan menghindari token reasoning habis (kasus Claude
+      # di masa lalu: stop_reason=max_tokens -> jawaban kosong -> veto).
+      enable_thinking:
+        decision: false
+        chat: true
+        quick: false
 
 parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengambilalihan mandat otomatis
   enabled: true                  # false = kembali ke panel lama
