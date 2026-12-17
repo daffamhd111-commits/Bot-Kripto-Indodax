@@ -900,7 +900,7 @@ class NemotronAnalyst:
         enable_thinking = bool(self.cfg.get("enable_thinking", default_thinking))
         payload = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
-        ], "max_tokens": _tokens(self.cfg, kind)}
+        ], "max_completion_tokens": _tokens(self.cfg, kind)}
         if enable_thinking:
             payload["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
         attempts = 1 + max(0, int(self.cfg.get("retries", 2)))
@@ -932,15 +932,25 @@ class NemotronAnalyst:
             raise RuntimeError("Nemotron API tidak merespons setelah semua percobaan")
         if response.status_code >= 400:
             detail = ""
+            raw = ""
             try:
                 body = response.json()
                 err = body.get("error", {}) if isinstance(body, dict) else {}
                 if isinstance(err, dict):
                     detail = security.redact(str(err.get("message", "")), 160)
+                elif isinstance(body, dict):
+                    # NVIDIA bisa mengembalikan error dalam bentuk lain, coba tangkap pesan langsung.
+                    for k in ("message", "detail", "error"):
+                        v = body.get(k)
+                        if isinstance(v, str) and v:
+                            detail = security.redact(v, 160)
+                            break
             except (ValueError, AttributeError):
                 pass
+            if not detail:
+                raw = security.redact((getattr(response, "text", "") or "")[:200], 200)
             hint = self.HINTS.get(response.status_code, "")
-            parts = [p for p in (str(response.status_code), detail, hint) if p]
+            parts = [p for p in (str(response.status_code), detail, raw, hint) if p]
             raise RuntimeError(f"Nemotron API HTTP " + " | ".join(parts))
         body = response.json()
         try:
@@ -1040,7 +1050,7 @@ class Analyst:
         parliament_cfg = cfg.get("parliament") or {}
         if parliament_cfg.get("enabled", False):
             from .parliament_engine import CryptoParliament
-            named = {p.name: p for p in self.providers + self.chat_providers}
+            named = {p.name: p for p in self.providers}
             self.parliament = CryptoParliament(parliament_cfg, named, cfg)
 
     def review(self, pair: str, sig, ctx: dict) -> Verdict:
