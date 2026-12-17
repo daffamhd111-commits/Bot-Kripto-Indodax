@@ -55,6 +55,7 @@ def test_review_fail_closed(monkeypatch):
     c["ai"]["providers"]["gemini"]["enabled"] = False
     c["ai"]["providers"]["kimi"]["enabled"] = False
     c["ai"]["providers"]["deepseek"]["enabled"] = False
+    c["ai"]["providers"]["nemotron"]["enabled"] = False
     assert not ai.Analyst(c, FakeClient(boom=True)).review("BTC/IDR", sig(), {}).allow
     assert ai.Analyst(c, FakeClient(json.dumps({"keputusan": "izinkan", "ukuran": 1}))).review("BTC/IDR", sig(), {}).allow
     monkeypatch.delenv("CLAUDE_MODEL")
@@ -69,6 +70,7 @@ def test_panel_debate_requires_unanimous_allow_and_uses_smallest_size(monkeypatc
     c = cfg()
     c["ai"]["providers"]["kimi"]["enabled"] = False
     c["ai"]["providers"]["deepseek"]["enabled"] = False
+    c["ai"]["providers"]["nemotron"]["enabled"] = False
     allow = json.dumps({"keputusan": "izinkan", "ukuran": 0.8, "keyakinan": 0.8, "alasan": "ok", "tanda_risiko": []})
     smaller = json.dumps({"keputusan": "izinkan", "ukuran": 0.4, "keyakinan": 0.7, "alasan": "hati-hati", "tanda_risiko": ["volatil"]})
     panel = ai.Analyst(c, clients={"claude": FakeClient(allow), "gemini": FakeGeminiClient(smaller)})
@@ -86,6 +88,7 @@ def test_panel_vetoes_when_one_provider_disagrees(monkeypatch):
     c = cfg()
     c["ai"]["providers"]["kimi"]["enabled"] = False
     c["ai"]["providers"]["deepseek"]["enabled"] = False
+    c["ai"]["providers"]["nemotron"]["enabled"] = False
     allow = json.dumps({"keputusan": "izinkan", "ukuran": 1, "alasan": "ok"})
     deny = json.dumps({"keputusan": "veto", "ukuran": 0, "alasan": "risiko"})
     panel = ai.Analyst(c, clients={"claude": FakeClient(allow), "gemini": FakeGeminiClient(deny)})
@@ -291,7 +294,7 @@ def test_deepseek_trading_review_uses_json_mode(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
     monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek/deepseek-chat")
     config = cfg()
-    for name in ("claude", "gemini", "kimi"):
+    for name in ("claude", "gemini", "kimi", "nemotron"):
         config["ai"]["providers"][name]["enabled"] = False
     captured = {}
 
@@ -365,6 +368,7 @@ def test_candidate_panel_requires_unanimous_choice(monkeypatch):
     c = cfg()
     c["ai"]["providers"]["kimi"]["enabled"] = False
     c["ai"]["providers"]["deepseek"]["enabled"] = False
+    c["ai"]["providers"]["nemotron"]["enabled"] = False
     chosen = json.dumps({"pilihan": ["BTC/IDR"], "ukuran": {"BTC/IDR": 0.4},
                          "keyakinan": 0.7, "alasan": "skor trend lebih baik", "tanda_risiko": []})
     candidates = [

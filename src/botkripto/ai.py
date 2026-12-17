@@ -897,12 +897,16 @@ class NemotronAnalyst:
         # Mode berpikir: default nyala untuk chat, mati untuk decision/quick (JSON rapi, tidak takut
         # token reasoning habis seperti kasus Claude di masa lalu).
         default_thinking = {"decision": False, "chat": True, "quick": False}.get(kind, False)
-        enable_thinking = bool(self.cfg.get("enable_thinking", default_thinking))
+        raw_thinking = self.cfg.get("enable_thinking")
+        enable_thinking = bool(raw_thinking.get(kind, default_thinking) if isinstance(raw_thinking, dict)
+                               else (default_thinking if raw_thinking is None else raw_thinking))
         payload = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
         ], "max_completion_tokens": _tokens(self.cfg, kind)}
         if enable_thinking:
-            payload["extra_body"] = {"chat_template_kwargs": {"enable_thinking": True}}
+            # SDK OpenAI memakai extra_body={"chat_template_kwargs": ...} lalu me-merge-nya ke level atas;
+            # karena di sini requests mentah, kirim langsung chat_template_kwargs di body.
+            payload["chat_template_kwargs"] = {"enable_thinking": True}
         attempts = 1 + max(0, int(self.cfg.get("retries", 2)))
         response = None
         for attempt in range(attempts):
@@ -936,10 +940,11 @@ class NemotronAnalyst:
             try:
                 body = response.json()
                 err = body.get("error", {}) if isinstance(body, dict) else {}
-                if isinstance(err, dict):
+                if isinstance(err, dict) and err.get("message"):
                     detail = security.redact(str(err.get("message", "")), 160)
                 elif isinstance(body, dict):
-                    # NVIDIA bisa mengembalikan error dalam bentuk lain, coba tangkap pesan langsung.
+                    # NVIDIA bisa mengembalikan error dalam bentuk lain ({message, type, code}),
+                    # coba tangkap pesan langsung.
                     for k in ("message", "detail", "error"):
                         v = body.get(k)
                         if isinstance(v, str) and v:

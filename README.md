@@ -16,7 +16,7 @@ berita RSS + Fear&Greed ─► filter kata kunci ─────┼─► Parlem
 - `signals.py` adalah mesin lama (`entry_engine: legacy`); mode v2 memakai `features.py` dan lima strategi ber-target.
 - `risk.py` batas rugi total/harian, ukuran posisi dari anggaran risiko, filter biaya, data basi, harga menyimpang, flag berita.
 - `scanner.py` menyaring strategi v2, RR bersih, dan dukungan 3/5 kelompok bukti Python; skor bukan prediksi atau probabilitas profit.
-- `ai.py` Parliament Claude + Gemini + Kimi + DeepSeek: opini awal independen, lalu Babak 2 wajib bulat untuk BUY; respons invalid/veto = HOLD, ukuran tidak bisa diperbesar, berita dianggap tidak tepercaya.
+- `ai.py` Parliament Claude + Gemini + Kimi + DeepSeek + Nemotron (cadangan): opini awal independen, lalu Babak 2 wajib bulat untuk BUY; respons invalid/veto = HOLD, ukuran tidak bisa diperbesar, berita dianggap tidak tepercaya.
 - `broker.py` `PaperBroker` (default) dan `IndodaxBroker` (limit order via ccxt, batal bila tak terisi 30 detik).
 - `runner.py` loop, stop loss, halt, rekonsiliasi saldo (live), dan perintah Telegram yang dibatasi.
 - Backtest v2 memakai strategi yang sama, sinyal candle tertutup diisi pada open candle berikutnya, dan biaya penuh; tetap tanpa AI/berita.
@@ -227,6 +227,12 @@ memakai Kimi. Kimi sudah aktif dalam konfigurasi panel trading; sebelum menjalan
 key/model valid dan pahami biaya API. Bila Kimi belum terkonfigurasi atau gagal, gerbang trading menolak
 entry karena panel wajib gagal-tertutup.
 
+Nemotron 3.5 Super VL (NVIDIA NIM, `nvidia/nemotron-3.5-super-vl-120b-a12b`) dikonfigurasi dengan
+`enabled: true` dan masuk rantai cadangan ketiga fraksi parlemen. Isi `NEMOTRON_API_KEY` di `.env`
+(kunci hanya satu nama; ambil di build.nvidia.com). Mode berpikir (`enable_thinking`) mati untuk
+keputusan JSON dan nyala untuk chat; `NEMOTRON_BASE_URL` opsional. Bila kunci kosong atau panggilan
+gagal, gerbang trading tetap gagal-tertutup (tidak ada entry).
+
 Live hanya setelah paper trading minimal 1 bulan: ubah `mode: live`, lalu `python -m botkripto run --i-understand`.
 Kunci Indodax: izin lihat + trade saja, **tanpa izin tarik dana**. Aktifkan 2FA.
 
@@ -313,8 +319,8 @@ bergerak atau gagal.
 2. `min_order_idr` placeholder; cek minimum order Indodax.
 3. `capital_idr` isi modal yang benar-benar dialokasikan.
 4. URL RSS di `news.feeds` belum diverifikasi dari lingkungan pembuatan; ganti bila perlu.
-5. Isi key/model Claude, Gemini, Kimi, dan DeepSeek sesuai `.env.example`. Untuk route auditor, sediakan minimal OpenRouter; Groq opsional sebagai fallback pertama dan Gemini memakai `GEMINI_API_KEY` sebagai fallback terakhir. Nama model harus tersedia di console provider; akses API dan biaya dapat berbeda dari langganan chat.
-6. Keempat provider aktif wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
+5. Isi key/model Claude, Gemini, Kimi, DeepSeek, dan Nemotron sesuai `.env.example`. Untuk route auditor, sediakan minimal OpenRouter; Groq opsional sebagai fallback pertama dan Gemini memakai `GEMINI_API_KEY` sebagai fallback terakhir. Nama model harus tersedia di console provider; akses API dan biaya dapat berbeda dari langganan chat.
+6. Keempat provider aktif (Claude, Gemini, Kimi, DeepSeek; Nemotron cadangan) wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
 7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. Batas posisi simultan konservatif saat ini `3` atas persetujuan pemilik; risiko per trade, eksposur, korelasi, batas harian, dan HALT tetap membatasi order. Validasi hasil di paper dan jangan anggap jumlah posisi ini sebagai bukti siap live.
 8. `ai.propose` (dual-signal) mengizinkan AI **menunjuk** pair tambahan dari candle baru yang angkanya dihitung Python. Entry/stop/target, RR bersih, bukti metode 3/5, anomali, parlemen, kedalaman, dan RiskManager tetap di Python; usulan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai saat `parliament.role: lead`. Matikan dengan `ai.propose.enabled: false` bila ingin aturan tetap saja.
 

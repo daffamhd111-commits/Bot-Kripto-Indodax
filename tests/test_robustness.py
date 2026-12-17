@@ -128,6 +128,46 @@ def test_kimi_explains_unfunded_account_and_length_cutoff(monkeypatch):
         provider.chat("q", {}, [])
 
 
+# ---------------------------------------------------------------- Nemotron
+def nemotron(monkeypatch, responses, **extra):
+    monkeypatch.setenv("NEMOTRON_API_KEY", "k")
+    monkeypatch.setenv("NEMOTRON_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
+    monkeypatch.setattr("botkripto.ai.time.sleep", lambda s: None)
+    seen = []
+    it = iter(responses)
+
+    def post(url, **kw):
+        seen.append(kw["json"])
+        return next(it)
+
+    monkeypatch.setattr("botkripto.ai.requests.post", post)
+    return ai.NemotronAnalyst({**cfg()["ai"]["providers"]["nemotron"], **cfg()["ai"], **extra}), seen
+
+
+def test_nemotron_chat_enables_thinking_inside_body(monkeypatch):
+    provider, seen = nemotron(monkeypatch, [Resp(200, OK)])
+    assert provider.chat("q", {}, []) == "halo"
+    assert seen[0]["max_completion_tokens"] > 0
+    assert seen[0]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "extra_body" not in seen[0]   # requests mentah: extra_body tidak dikenal NVIDIA NIM
+
+
+def test_nemotron_decision_disables_thinking(monkeypatch):
+    body = {"choices": [{"message": {"content": "{\"keputusan\": \"izinkan\"}"}}]}
+    provider, seen = nemotron(monkeypatch, [Resp(200, body)])
+    provider.complete("s", "p", kind="decision")
+    assert "chat_template_kwargs" not in seen[0]
+    assert "extra_body" not in seen[0]
+    assert seen[0]["max_completion_tokens"] == cfg()["ai"]["decision_max_tokens"]
+
+
+def test_nemotron_reports_validation_detail(monkeypatch):
+    bad = Resp(400, {"message": "Validation: Unsupported parameter(s): `extra_body`", "type": "Bad Request", "code": 400})
+    provider, _ = nemotron(monkeypatch, [bad])
+    with pytest.raises(RuntimeError, match="Unsupported parameter"):
+        provider.chat("q", {}, [])
+
+
 def test_resilient_router_falls_through_to_groq_when_openrouter_fails(monkeypatch):
     attempted = []
 

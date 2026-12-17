@@ -111,7 +111,7 @@ Aturan: koneksi SQLite hanya di **thread utama**. Skema tidak diubah tanpa migra
 - **Tampilan per fraksi** (`VIEW_EXCLUDE`): Makro tanpa angka harga/telemetri; Kuantitatif tanpa teks berita; Oposisi semuanya.
 - **Mode lead**: `Analyst._parliament_verdict` → `Verdict(opinions={"parliament":…, "proposal":{harga_limit, ttl_menit, target_1}})`; `proposal.merge_fields` (limit terendah, ttl/target terkecil) → `runner._make_intent` (guard band + TTL) → `_process_intents` mengeksekusi saat harga ≤ limit lewat `maybe_enter`. Tinjauan posisi: `Analyst.review_positions` → `CryptoParliament.review_positions` → `proposal.tally_review` → `_apply_review`.
 - **Chat**: `TelegramChat` memilih `parliament_chat` (kripto) atau `general_chat` (non-kripto); pembatas sesi per jam.
-- **Klien AI**: `ai.py` adaptor Claude/Gemini/Kimi/DeepSeek-chain dengan `complete()` seragam; `ai_resilient_client.py` menangani proxy (diberikan langsung ke transport httpx), cooldown per jalur, dan penemuan model otomatis saat 404.
+- **Klien AI**: `ai.py` adaptor Claude/Gemini/Kimi/DeepSeek-chain/Nemotron (NVIDIA NIM) dengan `complete()` seragam; `ai_resilient_client.py` menangani proxy (diberikan langsung ke transport httpx), cooldown per jalur, dan penemuan model otomatis saat 404.
 
 ## 6. Model thread dan konkurensi
 

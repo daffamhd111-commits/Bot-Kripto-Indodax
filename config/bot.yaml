@@ -196,7 +196,7 @@ ai:
           model_envs: [DEEPSEEK_FALLBACK2_MODEL]
           default_model: gemini-2.5-flash
     nemotron:
-      enabled: false             # nyalakan ke true setelah isi NEMOTRON_API_KEY di .env
+      enabled: true              # aktif untuk trading + parlemen setelah isi NEMOTRON_API_KEY di .env
       chat_enabled: true         # Nemotron dapat ikut diskusi chat tanpa mengubah gerbang trading
       model_env: NEMOTRON_MODEL
       api_key_env: NEMOTRON_API_KEY
@@ -235,9 +235,9 @@ parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengamb
   general_chat_order: [gemini, deepseek, claude, kimi]   # chat non-kripto: AI aktif pertama (pintar + hemat)
   provider_concurrency: {kimi: 1}                        # tier Kimi rendah: 1 permintaan sekaligus
   factions:                      # chain = urutan provider; fraksi nonaktif hanya bila SELURUH rantainya gagal
-    - {id: makro, chain: [claude, gemini]}
-    - {id: kuantitatif, chain: [kimi, gemini]}
-    - {id: oposisi, chain: [deepseek]}
+    - {id: makro, chain: [claude, gemini, nemotron]}
+    - {id: kuantitatif, chain: [kimi, gemini, nemotron]}
+    - {id: oposisi, chain: [deepseek, nemotron]}
   # Kalibrasi anggota parlemen: bobot tiap fraksi disesuaikan dari akurasi prediksi (skor Brier)
   # terhadap hasil nyata (target tercapai sebelum stop kena). Bobot dikalikan dengan position_size_multiplier.
   faction_weights:               # diisi otomatis dari kalibrasi; default 1.0 semua fraksi
