@@ -30,6 +30,13 @@ Anda cukup menjalankan **satu perintah** di PowerShell (tanpa perlu mengedit `co
 ```
 *(atau cukup `.\.venv\Scripts\python.exe -m botkripto`)*
 
+Jika bot berhenti dengan status **HALT** (misal setelah 3 error data berturut-turut atau perintah `/flat`), periksa penyebabnya lalu reset dari PowerShell sebelum menjalankan ulang:
+
+```powershell
+.\.venv\Scripts\python.exe -m botkripto status
+.\.venv\Scripts\python.exe -m botkripto reset-halt --confirm
+```
+
 Bot akan meminta pemilihan mode saat pertama kali dijalankan (mode default di `config/bot.yaml` adalah `select`). Setelah mode dipilih, seluruh kendali dilakukan langsung dari Telegram:
 
 | Perintah Telegram | Fungsi |

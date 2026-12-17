@@ -31,6 +31,11 @@ def build_bot(cfg, live: bool, allow_telegram_live=False, i_understand=False, mo
     from .context import gather
     store = Store(cfg["paths"]["db"])
     broker = build_live_broker(cfg) if live else PaperBroker(cfg)
+    if live:
+        try:
+            cfg["capital_idr"] = broker.quote_balance()
+        except Exception as exc:
+            raise SystemExit(f"Gagal membaca saldo IDR Indodax saat startup live: {type(exc).__name__}") from exc
     from .runner import Bot
     ttl = cfg.get("chat_market", {}).get("context_cache_seconds", 300)
     pacer = Pacer()      # satu anggaran request: trading + chat tidak boleh menggandakan laju 180/menit
