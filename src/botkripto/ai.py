@@ -881,8 +881,7 @@ class NemotronAnalyst:
 
     def _api_key(self):
         return (os.environ.get(self.cfg.get("api_key_env", "NEMOTRON_API_KEY"))
-                or os.environ.get("NEMOTRON_API_KEY")
-                or os.environ.get("NVIDIA_API_KEY"))
+                or os.environ.get("NEMOTRON_API_KEY"))
 
     def chat_configured(self) -> bool:
         return bool(os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL")) and self._api_key())
