@@ -259,3 +259,64 @@ def test_parliament_audit_passes_target_first_not_veto_correct():
     assert parl.calls == [("BTC/IDR", True)]
 
 
+def test_faction_weights_persist_across_bot_restart():
+    from botkripto.broker import PaperBroker
+    from botkripto.risk import RiskManager
+    from botkripto.runner import Bot
+    from botkripto.store import Store
+
+    class NoopNotif:
+        enabled = False
+
+        def send(self, text):
+            pass
+
+        def poll_messages(self, *a, **k):
+            return []
+
+    class NoopMkt:
+        def last_price(self, pair):
+            return 100.0
+
+        def candles(self, pair):
+            return _make_df()
+
+    class FakeParl:
+        def __init__(self):
+            self.faction_weights = {"makro": 1.0, "kuantitatif": 1.0, "oposisi": 1.0}
+            self.faction_min_weight = 0.2
+
+    class FakeAnalyst:
+        def __init__(self):
+            self.parliament = FakeParl()
+
+    c = cfg()
+    store = Store()
+    analyst1 = FakeAnalyst()
+    bot1 = Bot(c, store, NoopMkt(), PaperBroker(c), RiskManager(c, store), analyst1, NoopNotif(), lambda: {})
+    analyst1.parliament.faction_weights["makro"] = 0.72
+    bot1._save_faction_weights(analyst1.parliament)
+
+    # Simulasi restart: objek Bot & Analyst baru dengan Store yang sama
+    analyst2 = FakeAnalyst()
+    Bot(c, store, NoopMkt(), PaperBroker(c), RiskManager(c, store), analyst2, NoopNotif(), lambda: {})
+    assert analyst2.parliament.faction_weights["makro"] == pytest.approx(0.72, abs=1e-6)
+    assert analyst2.parliament.faction_weights["kuantitatif"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_build_lessons_includes_losing_trade_reviews():
+    from botkripto import parliament_audit
+    from botkripto.store import Store
+
+    store = Store()
+    store.log("ETH/IDR", "trade_review", {
+        "pair": "ETH/IDR",
+        "pnl_idr": -4500.0,
+        "exit_reason": "stop loss",
+        "thesis": "sinyal:breakout lemah volume tipis",
+    })
+    lessons = parliament_audit.build_lessons(store, limit=5)
+    assert any("Ulasan ETH/IDR rugi" in line and "breakout lemah" in line for line in lessons)
+
+
+

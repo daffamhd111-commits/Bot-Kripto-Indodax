@@ -82,6 +82,7 @@ class Bot:
         self._journal_cache: tuple[int, TradeJournal | None] = (-1, None)
         self._decay_notified: set[str] = set()
         self._shadow_sig = None
+        self._load_faction_weights()
 
     # ---------- util ----------
     def _notify_ttl(self, key: str, text: str, ttl: float | None = None):
@@ -368,6 +369,7 @@ class Bot:
             if parliament is not None and hasattr(parliament, "update_faction_weights_from_outcome"):
                 try:
                     parliament.update_faction_weights_from_outcome(pair, pnl > 0)
+                    self._save_faction_weights(parliament)
                 except Exception as exc:
                     print(f"[bot] update bobot fraksi {pair} gagal: {type(exc).__name__}")
         else:
@@ -1352,6 +1354,26 @@ class Bot:
         lines.append(f"  • Menunggu evaluasi: {menunggu}")
         return "\n".join(lines)
 
+    def _load_faction_weights(self) -> None:
+        """Muat bobot fraksi parlemen tersimpan dari SQLite agar pembelajaran bertahan lintas restart."""
+        parliament = getattr(self.analyst, "parliament", None)
+        weights = getattr(parliament, "faction_weights", None)
+        if not isinstance(weights, dict):
+            return
+        saved = self.store.get("faction_weights")
+        if not isinstance(saved, dict):
+            return
+        floor = float(getattr(parliament, "faction_min_weight", 0.2))
+        for fid in list(weights):
+            val = saved.get(fid)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                weights[fid] = round(max(floor, min(1.0, float(val))), 3)
+
+    def _save_faction_weights(self, parliament) -> None:
+        weights = getattr(parliament, "faction_weights", None)
+        if isinstance(weights, dict):
+            self.store.set("faction_weights", {str(k): float(v) for k, v in weights.items()})
+
     def _refresh_audit(self):
         """past_mistakes untuk parlemen + evaluasi veto lama. Tidak boleh mengganggu loop trading."""
         try:
@@ -1359,8 +1381,10 @@ class Bot:
                 self.analyst.set_past_mistakes(parliament_audit.build_lessons(self.store))
             if self.loops % 30 == 0:
                 parliament = getattr(self.analyst, "parliament", None)
-                parliament_audit.evaluate_pending(self.store, self.market, self.cfg, self.clock(),
-                                                   parliament=parliament)
+                updated = parliament_audit.evaluate_pending(self.store, self.market, self.cfg, self.clock(),
+                                                            parliament=parliament)
+                if updated and parliament is not None:
+                    self._save_faction_weights(parliament)
         except Exception as exc:
             print(f"[bot] audit parlemen gagal: {type(exc).__name__}")
 

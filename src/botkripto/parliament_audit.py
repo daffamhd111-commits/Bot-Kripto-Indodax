@@ -82,7 +82,7 @@ def veto_report(store) -> dict:
 
 
 def build_lessons(store, limit: int = 5) -> list[str]:
-    """past_mistakes dari data nyata: trade rugi dan veto yang ternyata salah. Hanya fakta, bukan instruksi."""
+    """past_mistakes dari data nyata: trade rugi, veto yang ternyata salah, dan ulasan thesis rugi."""
     lessons = []
     losing = [t for t in reversed(store.trades()) if t[3] == "sell" and t[7] < 0][:3]
     for _, _, pair, _, price, _, _, pnl, reason in losing:
@@ -91,4 +91,10 @@ def build_lessons(store, limit: int = 5) -> list[str]:
         if not p.get("veto_correct") and len(lessons) < limit:
             lessons.append(f"{pair} diveto namun hasil hipotetis {p['hyp_pnl_pct']:+.2f}% ({p['result']}): "
                            "jangan defensif tanpa alasan konkret")
+    for _, _, pair, p in store.decisions("trade_review", 30):
+        if len(lessons) >= limit:
+            break
+        if isinstance(p, dict) and float(p.get("pnl_idr") or 0.0) < 0:
+            thesis = str(p.get("thesis") or "")[:100]
+            lessons.append(f"Ulasan {pair} rugi {float(p['pnl_idr']):,.0f} IDR ({p.get('exit_reason', '?')}); thesis: {thesis}")
     return lessons[:limit]
