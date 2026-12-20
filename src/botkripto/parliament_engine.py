@@ -17,6 +17,7 @@ import concurrent.futures as cf
 import json
 import math
 import re
+import statistics
 import threading
 import time
 from dataclasses import dataclass, field
@@ -27,6 +28,10 @@ from . import security
 SCRATCH_OPEN, SCRATCH_CLOSE = "<critical_scratchpad>", "</critical_scratchpad>"
 VOTES_R1 = ("BUY", "SELL", "HOLD")
 VOTES_R2 = ("APPROVE", "VETO")
+FORECAST_ARAH = ("NAIK", "TURUN", "SAMPING")
+FORECAST_MAX_HORIZON_JAM = 168
+FORECAST_KEYS = ("forecast_arah", "forecast_horizon_jam", "forecast_target_harga",
+                 "forecast_invalidasi_harga", "forecast_alasan")
 
 HUMAN_TRADING_WISDOM = """\
 PRINSIP TRADER PROFESIONAL (wajib kamu terapkan secara kritis):
@@ -83,16 +88,22 @@ TRADE_R1_EXTRA = """\
 Khusus entri BUY, tambahkan field usulan (semua OPSIONAL, hanya boleh memperkecil/mengetatkan dari telemetri):
 "harga_limit": harga maksimum yang mau dibayar (harus di antara -2% dan +0,3% dari harga_sekarang; tidak mengejar harga),
 "ttl_menit": 1..60 (order dibatalkan bila belum terisi), "target_1": target jual pertama (tidak boleh melebihi target telemetri).
-Stop dihitung Python; kamu tidak dapat menurunkannya."""
+Stop dihitung Python; kamu tidak dapat menurunkannya.
+RENCANA/FORECAST (opsional; untuk rencana awal dan evaluasi pembelajaran, TIDAK mengubah order/stop/target):
+bila diisi, isi lengkap: "forecast_arah":"NAIK|TURUN|SAMPING", "forecast_horizon_jam" (1..168),
+"forecast_target_harga" (angka > 0; NAIK di atas harga, TURUN di bawah harga), "forecast_invalidasi_harga" (angka > 0),
+"forecast_alasan" (1 kalimat). Forecast adalah hipotesis bersyarat, bukan janji; dinilai setelah hasil nyata dengan imbalan R."""
 
 REVIEW_SCHEMA = """\
 TINJAUAN POSISI TERBUKA (tiap candle). JSON final: {"aksi_posisi":"TAHAN|KETATKAN_STOP|JUAL_DINI",
  "stop_baru": angka (WAJIB bila KETATKAN_STOP dan HARUS lebih tinggi dari stop sekarang; selain itu null),"alasan":"1 kalimat"}
-KETATKAN_STOP cukup 1 suara; JUAL_DINI butuh 2 suara dari 3. Keduanya hanya mengurangi risiko. Jangan menurunkan stop."""
+KETATKAN_STOP cukup 1 suara; JUAL_DINI butuh 2 suara dari 3. Keduanya hanya mengurangi risiko. Jangan menurunkan stop.
+Bandingkan rencana_forecast dan umur posisi dengan kondisi sekarang; bila arah/tren tidak sesuai, pertimbangkan keluar lebih awal."""
 
 TASK_SEMANTICS = {
     "review": ("Tugas: meninjau posisi terbuka. Pilih TAHAN bila tidak ada alasan kuat; JUAL_DINI bila momentum jenuh "
-               "atau tesis gugur; KETATKAN_STOP untuk mengunci untung. Angka (skor kejenuhan, untung dalam R) dari Python."),
+               "atau tesis/forecast gugur; KETATKAN_STOP untuk mengunci untung. Bandingkan rencana_forecast dan umur "
+               "posisi dengan kondisi sekarang. Angka (skor kejenuhan, untung dalam R) dari Python."),
     "trade": ("Tugas: menilai SATU sinyal entri beli yang sudah lolos aturan deterministik. BUY = setujui entri ini; "
               "HOLD = tolak/tunggu; SELL = pandangan bearish kuat. Angka candidate dihitung Python. "
               "Bandingkan urutan histori tren dan keselarasan MTF; cari penguatan, pelemahan, atau transisi. "
@@ -219,6 +230,7 @@ class SessionResult:
     elapsed: float = 0.0
     task_kind: str = "chat"
     faction_weighted_size: float | None = None   # hasil kalibrasi bobot fraksi
+    forecast: dict = field(default_factory=dict)  # rencana awal (arah, horizon, target, invalidasi) untuk evaluasi
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in self.__dataclass_fields__}
@@ -354,6 +366,49 @@ def _answer(value, max_len: int = 1500) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:max_len]
 
 
+def _parse_forecast(data: dict) -> dict:
+    """Validasi forecast opsional secara longgar: forecast rusak diabaikan, vote tetap dihitung.
+
+    Forecast hanya rencana untuk evaluasi pembelajaran; ia tidak boleh membuat vote BUY gagal.
+    Bila satu field inti diisi, field inti lain wajib lengkap agar tidak ada rencana setengah jadi.
+    """
+    empty = {k: None for k in FORECAST_KEYS}
+    raw = {k: data.get(k) for k in FORECAST_KEYS}
+    if all(raw[k] is None for k in FORECAST_KEYS):
+        return empty
+    try:
+        core = FORECAST_KEYS[:4]
+        missing = [k for k in core if raw[k] is None]
+        if missing:
+            raise ValueError("forecast tidak lengkap")
+        arah = str(raw["forecast_arah"]).strip().upper()
+        if arah not in FORECAST_ARAH:
+            raise ValueError("arah tidak valid")
+
+        def number(key: str) -> float:
+            value = raw[key]
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{key} tidak valid")
+            return float(value)
+
+        horizon_raw = raw["forecast_horizon_jam"]
+        if isinstance(horizon_raw, bool) or not isinstance(horizon_raw, (int, float)) \
+                or not math.isfinite(horizon_raw):
+            raise ValueError("horizon tidak valid")
+        horizon = float(horizon_raw)
+        if not 1 <= horizon <= FORECAST_MAX_HORIZON_JAM:
+            raise ValueError("horizon di luar batas")
+        return {
+            "forecast_arah": arah,
+            "forecast_horizon_jam": round(horizon, 2),
+            "forecast_target_harga": number("forecast_target_harga"),
+            "forecast_invalidasi_harga": number("forecast_invalidasi_harga"),
+            "forecast_alasan": security.sanitize_text(raw.get("forecast_alasan") or "", 200),
+        }
+    except (TypeError, ValueError):
+        return empty
+
+
 def parse_round1(text: str) -> dict:
     data = extract_json(strip_scratchpad(text), "vote")
     vote = str(data.get("vote", "")).strip().upper()
@@ -379,7 +434,7 @@ def parse_round1(text: str) -> dict:
     return {"vote": vote, "confidence": confidence, "position_size_multiplier": size,
             "answer": _answer(data.get("answer")), "key_arguments": _strings(data.get("key_arguments")),
             "risk_considerations": _strings(data.get("risk_considerations")),
-            "risk_flags": _strings(data.get("risk_flags"), 10, 60), **optional}
+            "risk_flags": _strings(data.get("risk_flags"), 10, 60), **optional, **_parse_forecast(data)}
 
 
 def parse_round2(text: str) -> dict:
@@ -416,6 +471,151 @@ def decide_round1(votes: dict) -> tuple[str, str, str]:
     return "round2", "BUY", "belum bulat: lanjut Babak 2 (debat amandemen)"
 
 
+def _default_horizon(cfg: dict) -> int:
+    """Horizon default forecast dari config parlemen (jam), dibatasi 1..168."""
+    p = cfg.get("parliament") if isinstance(cfg, dict) else None
+    if not isinstance(p, dict):
+        p = cfg if isinstance(cfg, dict) else {}
+    try:
+        value = float(p.get("forecast_horizon_hours", p.get("audit_horizon_hours", 48)))
+    except (TypeError, ValueError):
+        value = 48.0
+    return int(max(1, min(FORECAST_MAX_HORIZON_JAM, value)))
+
+
+def _forecast_consistent(item: dict, price: float) -> bool:
+    arah = str(item.get("arah") or "").upper()
+    if arah not in FORECAST_ARAH:
+        return False
+    try:
+        target, invalid, horizon = float(item["target_harga"]), float(item["invalidasi_harga"]), float(item["horizon_jam"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if not (math.isfinite(target) and math.isfinite(invalid) and math.isfinite(horizon)):
+        return False
+    if target <= 0 or invalid <= 0 or not 1 <= horizon <= FORECAST_MAX_HORIZON_JAM:
+        return False
+    if price > 0:
+        if arah == "NAIK" and not (target > price and invalid < price):
+            return False
+        if arah == "TURUN" and not (target < price and invalid > price):
+            return False
+    return True
+
+
+def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cfg: dict | None = None) -> dict:
+    """Gabungkan forecast kursi + usulan scanner AI menjadi rencana awal. Level resmi stop/target tetap Python."""
+    cand = task_data.get("candidate") if isinstance(task_data, dict) else {}
+    if not isinstance(cand, dict):
+        cand = {}
+    base_raw = cand.get("rencana_dasar_python") if isinstance(cand.get("rencana_dasar_python"), dict) else {}
+
+    def _positive(value, fallback):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return fallback
+        return number if math.isfinite(number) and number > 0 else fallback
+
+    try:
+        price = float(cand.get("harga_sekarang") or cand.get("harga_sinyal") or 0.0)
+    except (TypeError, ValueError):
+        price = 0.0
+    if not math.isfinite(price):
+        price = 0.0
+    horizon = _default_horizon(cfg or {})
+    try:
+        horizon = int(base_raw.get("horizon_jam") or horizon)
+    except (TypeError, ValueError):
+        horizon = _default_horizon(cfg or {})
+    horizon = max(1, min(FORECAST_MAX_HORIZON_JAM, horizon))
+    target = _positive(base_raw.get("target_harga"), 0.0) or _positive(cand.get("target_1"), 0.0) \
+        or _positive(cand.get("target_2atr"), price * 1.02 if price > 0 else 1.0)
+    invalid = _positive(base_raw.get("invalidasi_harga"), 0.0) or _positive(cand.get("stop"), 0.0) \
+        or (price * 0.98 if price > 0 else max(0.01, target * 0.98))
+    base = {
+        "arah": str(base_raw.get("arah") or "NAIK").upper(),
+        "horizon_jam": horizon, "target_harga": round(target, 4), "invalidasi_harga": round(invalid, 4),
+    }
+    if base["arah"] not in FORECAST_ARAH:
+        base["arah"] = "NAIK"
+    per_seat, valid = [], []
+    for seat, outcome in outcomes:
+        data = outcome.data
+        if outcome.status != "ok" or not isinstance(data, dict) or data.get("forecast_arah") is None:
+            continue
+        fid = seat.mandates[0].id if seat.mandates else seat.key
+        item = {
+            "kursi": seat.name, "fraksi": fid, "provider": outcome.used.get("provider", ""),
+            "arah": str(data.get("forecast_arah") or "").upper(),
+            "horizon_jam": data.get("forecast_horizon_jam"),
+            "target_harga": data.get("forecast_target_harga"),
+            "invalidasi_harga": data.get("forecast_invalidasi_harga"),
+            "alasan": data.get("forecast_alasan") or "",
+        }
+        item["valid"] = _forecast_consistent(item, price)
+        per_seat.append(item)
+        if item["valid"]:
+            valid.append(item)
+    scanner_item = None
+    scanner_raw = cand.get("usulan_scanner_ai")
+    if isinstance(scanner_raw, dict):
+        scanner_item = {
+            "arah": str(scanner_raw.get("arah") or scanner_raw.get("forecast_arah") or "").upper(),
+            "horizon_jam": scanner_raw.get("horizon_jam", scanner_raw.get("forecast_horizon_jam")),
+            "target_harga": scanner_raw.get("target_harga", scanner_raw.get("forecast_target_harga")),
+            "invalidasi_harga": scanner_raw.get("invalidasi_harga", scanner_raw.get("forecast_invalidasi_harga")),
+            "alasan": scanner_raw.get("alasan") or scanner_raw.get("forecast_alasan") or "",
+            "keyakinan": scanner_raw.get("keyakinan"),
+        }
+        scanner_item["valid"] = _forecast_consistent(scanner_item, price)
+    out = {
+        "arah": base["arah"], "horizon_jam": base["horizon_jam"],
+        "target_harga": base["target_harga"], "invalidasi_harga": base["invalidasi_harga"],
+        "keyakinan": round(max(0.0, min(1.0, float(confidence))), 3),
+        "sumber": "dasar_python",
+        "alasan": "rencana dasar Python; AI tidak mengisi forecast yang dapat diverifikasi",
+        "dasar_python": base, "per_kursi": per_seat,
+        "scanner_ai": scanner_item,
+    }
+    if valid:
+        counts: dict[str, int] = {}
+        for item in valid:
+            counts[item["arah"]] = counts.get(item["arah"], 0) + 1
+        arah = sorted(counts, key=lambda key: (-counts[key], key))[0]
+        horizon = round(max(1.0, min(float(FORECAST_MAX_HORIZON_JAM),
+                                      float(statistics.median(float(x["horizon_jam"]) for x in valid)))))
+        target = float(statistics.median(float(x["target_harga"]) for x in valid))
+        invalid = float(statistics.median(float(x["invalidasi_harga"]) for x in valid))
+        reasons = [str(x["alasan"]).strip() for x in valid if str(x["alasan"]).strip()]
+        out.update({
+            "arah": arah, "horizon_jam": horizon,
+            "target_harga": round(target, 4), "invalidasi_harga": round(invalid, 4),
+            "sumber": "parlemen",
+            "alasan": (" | ".join(dict.fromkeys(reasons)) or "gabungan forecast kursi parlemen")[:300],
+        })
+        return out
+    if scanner_item and scanner_item.get("valid"):
+        keyakinan = out["keyakinan"]
+        try:
+            raw_conf = float(cast(Any, scanner_item.get("keyakinan")))
+            if math.isfinite(raw_conf) and 0 <= raw_conf <= 1:
+                keyakinan = round(raw_conf, 3)
+        except (TypeError, ValueError):
+            pass
+        out.update({
+            "arah": scanner_item["arah"],
+            "horizon_jam": round(float(cast(Any, scanner_item["horizon_jam"]))),
+            "target_harga": round(float(cast(Any, scanner_item["target_harga"])), 4),
+            "invalidasi_harga": round(float(cast(Any, scanner_item["invalidasi_harga"])), 4),
+            "keyakinan": keyakinan,
+            "sumber": "scanner_ai",
+            "alasan": (str(scanner_item.get("alasan") or "").strip()
+                       or "forecast usulan scanner AI (level resmi tetap Python)")[:300],
+        })
+    return out
+
+
 def candidate_brief(candidate: dict, cfg: dict) -> dict:
     """Angka kandidat dihitung di Python (bukan oleh AI): target 2xATR, rasio untung-rugi, edge bersih."""
     from . import features
@@ -427,6 +627,7 @@ def candidate_brief(candidate: dict, cfg: dict) -> dict:
     reward = (target_1 / price - 1) if target_1 else 2 * sig.atr_pct   # target strategi; tanpa target = 2xATR (legacy)
     risk = max(sig.stop_pct, 1e-9)
     df = candidate.get("df")
+    base_target = float(target_1) if target_1 else price * (1 + reward)
     return {
         "pair": candidate["pair"], "harga_sekarang": price, "harga_sinyal": sig.price,
         "stop": sig.stop_price, "stop_pct": round(sig.stop_pct * 100, 3), "atr_pct": round(sig.atr_pct * 100, 3),
@@ -440,6 +641,12 @@ def candidate_brief(candidate: dict, cfg: dict) -> dict:
         "anomali_pompa": candidate.get("anomaly"), "bukti_metode": candidate.get("method_evidence") or {},
         "mtf_alignment": candidate.get("mtf"),
         "trend_history": features.trend_trajectory(df, cfg, bars=20) if df is not None and len(df) else None,
+        "rencana_dasar_python": {
+            "arah": "NAIK", "horizon_jam": _default_horizon(cfg),
+            "target_harga": round(base_target, 4), "invalidasi_harga": round(float(sig.stop_price), 4),
+            "alasan": f"rencana dasar Python dari {candidate.get('strategy') or getattr(sig, 'strategy', 'legacy')}",
+        },
+        "usulan_scanner_ai": candidate.get("ai_forecast") if isinstance(candidate.get("ai_forecast"), dict) else None,
     }
 
 
@@ -668,6 +875,8 @@ class CryptoParliament:
                 break
         if plan is None or not plan.seats or not all(s.signature in cache for s in plan.seats):
             self._finish_empty(result, self.plan(exclude=session_failed))
+            if task.kind == "trade":
+                result.forecast = _build_trade_forecast(task.data, [], result.confidence, self.cfg)
             result.elapsed = round(time.monotonic() - started, 1)
             self.last_result = result
             return result
@@ -711,6 +920,7 @@ class CryptoParliament:
                     "target": target,
                     "probability": prob,
                     "ts": time.time(),
+                    "forecast": {k: outcome.data.get(k) for k in FORECAST_KEYS if outcome.data.get(k) is not None},
                 })
                 seat_votes.append({
                     "faction_id": fid,
@@ -770,6 +980,8 @@ class CryptoParliament:
         result.decision, result.reason = decision, why
         result.position_size_factor = round(max(0.0, min(1.0, size)), 3)
         result.confidence = round(sum(o.data["confidence"] for o in ok_outcomes) / max(1, len(ok_outcomes)), 3)
+        if task.kind == "trade":
+            result.forecast = _build_trade_forecast(task.data, outcomes, result.confidence, self.cfg)
         result.seats = [reports[s.key] for s, _ in outcomes]
         result.quorum = [{"seat": s.name, "title": s.title, "virtual": s.virtual,
                           **{k: o.used.get(k, "") for k in ("provider", "model", "vendor", "route")},
@@ -827,6 +1039,7 @@ class CryptoParliament:
                 "target": p["target"],
                 "probability": p["probability"],
                 "ts": p["ts"],
+                "forecast": p.get("forecast") or {},
             })
         # Batasi log agar tidak tumbuh tanpa batas
         if len(self._prediction_log) > 500:
@@ -908,6 +1121,10 @@ class CryptoParliament:
             else:
                 base.update(vote=d["vote"], confidence=d["confidence"], size=d["position_size_multiplier"],
                             harga_limit=d.get("harga_limit"), ttl_menit=d.get("ttl_menit"), target_1=d.get("target_1"),
+                            forecast_arah=d.get("forecast_arah"), forecast_horizon_jam=d.get("forecast_horizon_jam"),
+                            forecast_target_harga=d.get("forecast_target_harga"),
+                            forecast_invalidasi_harga=d.get("forecast_invalidasi_harga"),
+                            forecast_alasan=d.get("forecast_alasan"),
                             key_arguments=d["key_arguments"], risk_considerations=d["risk_considerations"],
                             flags=d["risk_flags"], answer=d["answer"])
         else:
@@ -1063,6 +1280,13 @@ def format_session(result: SessionResult, title: str = "Sidang Parlemen AI") -> 
         lines.append(f"Independensi vendor: {len(result.vendors)} ({', '.join(result.vendors)}){warn}")
     lines += ["", f"**Keputusan Konsensus: {result.decision}** \u00B7 {result.rounds} babak \u00B7 "
                   f"position_size_factor {result.position_size_factor:g}", _short(result.reason, 260)]
+    fc = result.forecast or {}
+    if isinstance(fc, dict) and fc.get("arah"):
+        def _px(value):
+            return f"{float(value):,.4f}" if isinstance(value, (int, float)) and not isinstance(value, bool) else "-"
+        lines.append(f"Rencana awal: {fc.get('arah')} \u00B7 horizon {fc.get('horizon_jam')} jam \u00B7 "
+                     f"target {_px(fc.get('target_harga'))} \u00B7 invalidasi {_px(fc.get('invalidasi_harga'))} "
+                     f"({fc.get('sumber', '-')}; evaluasi pakai imbalan R)")
     for note in result.notes:
         lines.append(f"\u2022 {_short(note, 240)}")
     if result.answer:

@@ -313,11 +313,12 @@ def main(argv=None):
     elif a.cmd == "status":
         from .store import Store
         s = Store(cfg["paths"]["db"])
-        from .parliament_audit import veto_report
+        from .parliament_audit import forecast_report, veto_report
         print(json.dumps({"halted": s.halted(), "realized": s.realized_total(),
                           "positions": [p.__dict__ for p in s.positions()],
                           "last_market_error": s.get("last_market_error"),
-                          "audit_veto_parlemen": veto_report(s)}, indent=2, default=str))
+                          "audit_veto_parlemen": veto_report(s),
+                          "akurasi_forecast": forecast_report(s)}, indent=2, default=str))
     elif a.cmd == "backup-db":
         from .operations import backup_database
         print(json.dumps(backup_database(cfg["paths"]["db"], a.out), ensure_ascii=False))

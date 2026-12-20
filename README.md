@@ -323,6 +323,7 @@ bergerak atau gagal.
 6. Keempat provider aktif (Claude, Gemini, Kimi, DeepSeek; Nemotron cadangan) wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
 7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. Batas posisi simultan konservatif saat ini `3` atas persetujuan pemilik; risiko per trade, eksposur, korelasi, batas harian, dan HALT tetap membatasi order. Validasi hasil di paper dan jangan anggap jumlah posisi ini sebagai bukti siap live.
 8. `ai.propose` (dual-signal) mengizinkan AI **menunjuk** pair tambahan dari candle baru yang angkanya dihitung Python. Entry/stop/target, RR bersih, bukti metode 3/5, anomali, parlemen, kedalaman, dan RiskManager tetap di Python; usulan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai saat `parliament.role: lead`. Matikan dengan `ai.propose.enabled: false` bila ingin aturan tetap saja.
+9. Parlemen (Babak 1) dan scanner AI boleh mengisi **rencana awal/forecast opsional** per kandidat: arah, horizon 1–168 jam, target, dan invalidasi. Forecast ini hanya dicatat untuk evaluasi pembelajaran (akurasi arah + imbalan R setelah biaya) dan **tidak** mengubah stop, target, ukuran, atau order resmi dari Python; forecast rusak/yatim diabaikan tanpa memveto entri. Ringkasan akurasi dan R tampil di `report`, `status`, dan heartbeat harian; forecast yang meleset ikut menjadi pelajaran di `past_mistakes`. Belum ada bukti akurasi prediksi sebelum terkumpul data paper.
 
 ## Catatan model reasoning (penyebab umum jawaban kosong/error)
 Provider yang memakai *reasoning* menghitung token reasoning dalam batas output, sehingga batas kecil
@@ -385,6 +386,7 @@ Panel AI berjalan di thread terpisah pada mode nyata: **stop dan batas rugi tida
 | Manajer posisi (parsial, impas, trailing, time stop), jurnal, pembusukan strategi | Terpasang dan teruji |
 | Parlemen: `lead` (default paper), `shadow`, dan `off` (usulan, niat ber-TTL, tinjauan posisi) | Terpasang; teruji dengan klien AI tiruan, belum ke provider nyata |
 | Usulan kandidat independen AI (`ai.propose`): AI menunjuk pair, rencana & pagar dihitung Python | Terpasang; hanya mengisi slot kosong saat `role: lead`; provider nyata belum diuji |
+| Rencana awal (forecast) Parlemen/scanner AI + evaluasi R + laporan forecast | Terpasang dan teruji dengan klien AI tiruan; tidak mengubah order/stop/target; akurasi nyata belum terbukti |
 | Bot bayangan A/B, `report`, `check-live`, `calibrate`, `stress`, `ruin`, `check-modal` | Terpasang dan teruji |
 | Kill switch (`data/KILL`), heartbeat + `watchdog`, skrip PowerShell | Terpasang dan teruji |
 | Observability: log JSON + correlation ID + metrik health/risiko/AI/data | Terpasang dan teruji; metrik lokal, belum ada backend monitoring terpusat |

@@ -363,7 +363,7 @@ class Bot:
             self._journal_close(pair, now, pos, meta, pnl, fill.fee_idr, reason)
             self._drop_meta(pair)
             # --- Ulasan pasca-trade: bandingkan thesis vs hasil aktual ---
-            self._write_trade_review(pair, pos, pnl, reason, now)
+            self._write_trade_review(pair, pos, pnl, reason, now, meta=meta)
             # --- Kalibrasi bobot fraksi parlemen dari hasil nyata ---
             parliament = getattr(self.analyst, "parliament", None)
             if parliament is not None and hasattr(parliament, "update_faction_weights_from_outcome"):
@@ -594,8 +594,8 @@ class Bot:
                            total / cost0 * 100.0 if cost0 else 0.0, total / risk if risk else 0.0)
         self._journal_cache = (-1, None)
 
-    def _write_trade_review(self, pair: str, pos, pnl: float, reason: str, now: float) -> None:
-        """Bandingkan thesis masuk vs hasil aktual. Simpan ke jurnal untuk evaluasi kebiasaan trading."""
+    def _write_trade_review(self, pair: str, pos, pnl: float, reason: str, now: float, meta: dict | None = None) -> None:
+        """Bandingkan thesis + forecast masuk vs hasil aktual. Evaluasi memakai imbalan R nyata."""
         try:
             rows = self.store.decisions("trade_thesis", 50)
             thesis = None
@@ -615,8 +615,18 @@ class Bot:
                 # Untung: cek apakah karena thesis atau kebetulan
                 if "sinyal:" in thesis_text or "ai:" in thesis_text:
                     thesis_correct = True  # punya dasar analisis
+            risk_idr = float((meta or {}).get("risk_idr") or 0.0)
+            if risk_idr <= 0:
+                try:
+                    risk_per_unit = float(entry_price) - float(thesis.get("stop_price") or 0.0)
+                    risk_idr = risk_per_unit * float(pos.qty or 0.0)
+                except (TypeError, ValueError):
+                    risk_idr = 0.0
+            r_multiple = round(pnl / risk_idr, 3) if risk_idr > 0 else None
+            forecast = thesis.get("forecast") if isinstance(thesis.get("forecast"), dict) else {}
+            fc_eval = parliament_audit.evaluate_forecast(forecast, entry_price, exit_price, r_multiple) if forecast else {}
             # Catat ulasan
-            self.store.log(pair, "trade_review", {
+            review = {
                 "pair": pair,
                 "entry_price": entry_price,
                 "exit_price": exit_price,
@@ -626,7 +636,17 @@ class Bot:
                 "exit_conditions": exit_cond,
                 "thesis_correct": thesis_correct,
                 "ts": now,
-            })
+                "r_multiple": r_multiple,
+            }
+            if forecast:
+                review["forecast"] = forecast
+            if fc_eval:
+                review.update(fc_eval)
+                review["r_multiple"] = r_multiple
+            thesis_ts = thesis.get("ts")
+            if isinstance(thesis_ts, (int, float)) and not isinstance(thesis_ts, bool):
+                review["holding_hours"] = round(max(0.0, (now - float(thesis_ts)) / 3600.0), 2)
+            self.store.log(pair, "trade_review", review)
         except Exception as exc:
             print(f"[bot] tulis trade_review gagal: {type(exc).__name__}")
 
@@ -956,7 +976,9 @@ class Bot:
             infos.append({"pair": pos.pair, "harga": price, "entry": pos.entry_price, "stop": pos.stop_price,
                           "target_1": state.get("target_1"), "tp_done": state.get("tp_done", False),
                           "untung_R": round(pm.profit_r(state, price), 2), "skor_kejenuhan": features.exhaustion_score(feat),
-                          "atr": feat["atr"], "strategi": state.get("strategy", "legacy")})
+                          "atr": feat["atr"], "strategi": state.get("strategy", "legacy"),
+                          "rencana_forecast": state.get("forecast") if isinstance(state.get("forecast"), dict) else {},
+                          "umur_jam": round(max(0.0, (now - pos.ts) / 3600.0), 2)})
         if not infos:
             return
         if self._panel_pool is None:
@@ -1295,7 +1317,8 @@ class Bot:
                 "exhaustion": features.exhaustion_score(feat), "anomaly": anomaly,
                 "sample_ok": False, "stats": None, "liquidity": liq, "mtf": mtf,
                 "method_evidence": evidence, "metrics": metrics, "ai_proposal": True,
-                "ai_votes": proposal.get("ai_votes", 0), "ai_confidence": proposal.get("ai_confidence", 0.0)}
+                "ai_votes": proposal.get("ai_votes", 0), "ai_confidence": proposal.get("ai_confidence", 0.0),
+                "ai_forecast": proposal.get("ai_forecast") if isinstance(proposal.get("ai_forecast"), dict) else None}
 
     def _enrich_with_gap(self, ranked):
         """Tambahkan informasi gap/inefficiency ke setiap kandidat."""
@@ -1329,9 +1352,49 @@ class Bot:
             "open_positions": len(self.store.positions()), "max_open_positions": r["max_open_positions"],
             "risk_per_trade_idr": r["risk_per_trade_idr"]}, "recent_trades": recent}
 
+    def _entry_forecast(self, cand, verdict, sig, price) -> dict:
+        """Rencana awal untuk evaluasi (parlemen -> usulan scanner AI -> dasar Python). Tidak mengubah order."""
+        try:
+            opinions = getattr(verdict, "opinions", None) if verdict is not None else None
+            session = opinions.get("parliament") if isinstance(opinions, dict) else None
+            forecast = session.get("forecast") if isinstance(session, dict) else None
+            if isinstance(forecast, dict) and forecast.get("arah"):
+                return dict(forecast)
+            if isinstance(cand, dict) and isinstance(cand.get("ai_forecast"), dict):
+                ai_fc = dict(cand["ai_forecast"])
+                if ai_fc.get("arah"):
+                    ai_fc.setdefault("sumber", "scanner_ai")
+                    return ai_fc
+        except Exception:
+            pass
+        try:
+            price_f = float(price)
+            stop_f = float(getattr(sig, "stop_price", 0.0) or 0.0)
+            target_raw = getattr(sig, "target_1", None)
+            target_f = float(target_raw) if target_raw else price_f * (1.0 + 2.0 * float(getattr(sig, "atr_pct", 0.0) or 0.0))
+            if price_f <= 0 or stop_f <= 0 or target_f <= 0:
+                return {}
+            pcfg = self.cfg.get("parliament") or {}
+            horizon = int(pcfg.get("forecast_horizon_hours", pcfg.get("audit_horizon_hours", 48)))
+            horizon = max(1, min(168, horizon))
+            confidence = float(getattr(verdict, "confidence", 0.0) or 0.0)
+            return {
+                "arah": "NAIK", "horizon_jam": horizon,
+                "target_harga": round(target_f, 4), "invalidasi_harga": round(stop_f, 4),
+                "keyakinan": round(max(0.0, min(1.0, confidence)), 3),
+                "sumber": "dasar_python", "alasan": "rencana dasar Python dari sinyal entry",
+            }
+        except (TypeError, ValueError):
+            return {}
+
     def _record_veto(self, candidate, price, verdict):
         try:
             session = (verdict.opinions or {}).get("parliament") if isinstance(verdict.opinions, dict) else None
+            if isinstance(candidate, dict) and isinstance(candidate.get("ai_forecast"), dict):
+                has_parliament_forecast = isinstance(session, dict) and isinstance(session.get("forecast"), dict)
+                if not has_parliament_forecast:
+                    session = {**(session if isinstance(session, dict) else {}),
+                               "forecast": candidate["ai_forecast"]}
             parliament_audit.record_veto(self.store, candidate["pair"], candidate["signal"], price, verdict.reason, session)
         except Exception as exc:
             print(f"[bot] catat veto gagal: {type(exc).__name__}")
@@ -1352,6 +1415,21 @@ class Bot:
         lines.append(f"  • Rata-rata peluang terlewat: {f'{peluang:.1f}%' if peluang is not None else '—'}")
         menunggu = report.get('veto_menunggu_evaluasi', 0)
         lines.append(f"  • Menunggu evaluasi: {menunggu}")
+        return "\n".join(lines)
+
+    def _format_forecast_report(self, report: dict) -> str:
+        """Format ringkasan akurasi forecast dan imbalan R."""
+        if not report or not report.get("forecast_dinilai"):
+            return "🎯 Akurasi forecast (rencana awal): belum ada data dinilai"
+        lines = ["🎯 Akurasi forecast (rencana awal, dinilai dengan R):"]
+        lines.append(f"  • Dinilai: {report.get('forecast_dinilai', 0)} "
+                     f"(benar {report.get('forecast_benar', 0)}, salah {report.get('forecast_salah', 0)})")
+        pct = report.get('akurasi_forecast_pct')
+        lines.append(f"  • Akurasi arah: {f'{pct:.1f}%' if pct is not None else '—'}")
+        for key, label in (("rata2_r", "Rata-rata R"), ("rata2_r_saat_benar", "Rata-rata R saat benar"),
+                           ("rata2_r_saat_salah", "Rata-rata R saat salah")):
+            value = report.get(key)
+            lines.append(f"  • {label}: {f'{value:+.2f}' if value is not None else '—'}")
         return "\n".join(lines)
 
     def _load_faction_weights(self) -> None:
@@ -1460,6 +1538,7 @@ class Bot:
         # Hitung stop/target sebelum jurnal thesis (berdasarkan harga estimasi)
         est_stop = last_price * (1 - sig.stop_pct)
         est_target = getattr(sig, "target_1", None)
+        forecast = self._entry_forecast(cand, verdict, sig, last_price)
         
         # --- Tulis thesis masuk dan syarat keluar SEBELUM pembelian (jurnal) ---
         thesis_reasons = []
@@ -1475,6 +1554,8 @@ class Bot:
                 thesis_reasons.append(f"premium_idr:{cand['premium_pct']:+.2f}%")
             if cand.get("slippage_est_pct") is not None:
                 thesis_reasons.append(f"slippage_est:{cand['slippage_est_pct']}%")
+        if forecast.get("arah"):
+            thesis_reasons.append(f"forecast:{forecast.get('arah')}/{forecast.get('horizon_jam')}j")
         thesis = "; ".join(thesis_reasons) if thesis_reasons else "tanpa detail"
         exit_conditions = f"stop:{sig.stop_pct*100:.2f}% | target:{est_target or '-'}"
         self.store.log(pair, "trade_thesis", {
@@ -1485,6 +1566,7 @@ class Bot:
             "stop_price": est_stop,
             "target_price": est_target,
             "strategy": cand.get("strategy") if cand else "legacy",
+            "forecast": forecast,
             "ts": now,
         })
         
@@ -1504,6 +1586,8 @@ class Bot:
         state = pm.new_state(fill.price, stop, target, now, getattr(sig, "strategy", "legacy"),
                              fill.net_idr * (sig.stop_pct + self.risk.cost["roundtrip"]))
         state.update({"cost0": fill.net_idr, "fees": fill.fee_idr})
+        if forecast:
+            state["forecast"] = forecast
         self._set_meta(pair, state)
         extra = f" target {target:,.0f}" if target else ""
         mode_tag = "LIVE" if self.broker.live else "PAPER"
@@ -1862,6 +1946,8 @@ class Bot:
             if time.time() - last_hb > 86400:
                 report = parliament_audit.veto_report(self.store)
                 veto_lines = self._format_veto_report(report)
-                self.notify.send("\u2764 Heartbeat Harian\n" + self._status_text({}) + "\n" + veto_lines)
+                forecast_lines = self._format_forecast_report(parliament_audit.forecast_report(self.store))
+                self.notify.send("\u2764 Heartbeat Harian\n" + self._status_text({}) + "\n" + veto_lines
+                                 + "\n" + forecast_lines)
                 last_hb = time.time()
             self._sleep_responsive(self.cfg["loop_seconds"])

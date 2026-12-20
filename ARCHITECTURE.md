@@ -94,8 +94,8 @@ error berturut-turut (HALT bila ≥ `max_consecutive_errors`).
 | --- | --- |
 | Tabel `positions` | Posisi terbuka (pair, qty, harga masuk, stop, biaya modal, ts). Penulisan ulang = `INSERT OR REPLACE`. |
 | Tabel `trades` | Setiap beli/jual (ts, hari, pair, sisi, harga, qty, fee, pnl, alasan). |
-| Tabel `decisions` | Log audit per `kind`: `signal`, `risk`, `candidates` (panel), `ai`, `veto_audit`, `veto_outcome`, `journal`. Dibaca lewat `Store.decisions(kind)`. |
-| Tabel `kv` | `last_candle:{pair}`, `posmeta:{pair}` (strategi, target_1, tp_done, biaya awal, realized_pnl, fees, risk_idr), `shadow_ab` (buku & kurva A/B), `bt_stats` (hasil `calibrate`), `scan_summary`, `data_scan_summary` (pair diminta, jumlah candle per timeframe, alasan skip/gagal), `last_market_error` (jenis, detail terredaksi, ts), `panel_sessions:{day}`, `entries_disabled`, `halted` (alasan HALT) dan `paused_day` (jeda harian) lewat `Store.halted()/halt()/reset_halt()/pause_day()`. |
+| Tabel `decisions` | Log audit per `kind`: `signal`, `risk`, `candidates` (panel), `ai`, `veto_audit`, `veto_outcome`, `trade_thesis`, `trade_review`, `journal`. Dibaca lewat `Store.decisions(kind)`. |
+| Tabel `kv` | `last_candle:{pair}`, `posmeta:{pair}` (strategi, target_1, tp_done, biaya awal, realized_pnl, fees, risk_idr, forecast), `shadow_ab` (buku & kurva A/B), `bt_stats` (hasil `calibrate`), `scan_summary`, `data_scan_summary` (pair diminta, jumlah candle per timeframe, alasan skip/gagal), `last_market_error` (jenis, detail terredaksi, ts), `panel_sessions:{day}`, `entries_disabled`, `halted` (alasan HALT) dan `paused_day` (jeda harian) lewat `Store.halted()/halt()/reset_halt()/pause_day()`. |
 | Berkas | `data/heartbeat.json` (detak), `data/KILL` (kill switch, dibuat manusia), `logs/` (skrip PowerShell). Semua di `.gitignore`. |
 
 Aturan: koneksi SQLite hanya di **thread utama**. Skema tidak diubah tanpa migrasi; informasi tambahan memakai `kv`/`decisions` agar DB lama tetap terbaca.
@@ -110,6 +110,8 @@ Aturan: koneksi SQLite hanya di **thread utama**. Skema tidak diubah tanpa migra
 - **Mandat**: fraksi nonaktif → mandat dialihkan ke ahli waris yang aktif; 1 provider hidup → dua kursi virtual; kegagalan di tengah babak → rencana ulang, provider yang gagal tidak dicoba ulang dalam sidang yang sama.
 - **Tampilan per fraksi** (`VIEW_EXCLUDE`): Makro tanpa angka harga/telemetri; Kuantitatif tanpa teks berita; Oposisi semuanya.
 - **Mode lead**: `Analyst._parliament_verdict` → `Verdict(opinions={"parliament":…, "proposal":{harga_limit, ttl_menit, target_1}})`; `proposal.merge_fields` (limit terendah, ttl/target terkecil) → `runner._make_intent` (guard band + TTL) → `_process_intents` mengeksekusi saat harga ≤ limit lewat `maybe_enter`. Tinjauan posisi: `Analyst.review_positions` → `CryptoParliament.review_positions` → `proposal.tally_review` → `_apply_review`.
+- **Rencana awal (forecast) opsional**: babak 1 Parlemen dan usulan scanner AI boleh menyertakan arah, horizon jam, target, dan invalidasi (`parliament_engine._parse_forecast`, `ai._parse_ai_forecast`). Forecast rusak diabaikan tanpa memveto vote/pair. `_build_trade_forecast` menggabungkan forecast kursi valid (mayoritas arah, median horizon/level) dan jatuh ke usulan scanner AI atau rencana dasar Python bila tidak ada. Level resmi stop/target tetap dari Python; forecast disimpan di `trade_thesis`, `posmeta`, dan prompt tinjauan posisi (`rencana_forecast`, `umur_jam`).
+- **Pembelajaran berbasis imbalan**: `parliament_audit.evaluate_forecast` menilai arah/level forecast terhadap harga keluar dan `r_multiple` (dari `risk_idr` atau jarak stop) saat `_write_trade_review` dan `evaluate_pending`. `forecast_report` merangkum akurasi + rata-rata R (ikut `report`, `status`, heartbeat harian); forecast meleset masuk `build_lessons` (`past_mistakes`). Ini evaluatif, bukan pengubah keputusan atau pagar.
 - **Chat**: `TelegramChat` memilih `parliament_chat` (kripto) atau `general_chat` (non-kripto); pembatas sesi per jam.
 - **Klien AI**: `ai.py` adaptor Claude/Gemini/Kimi/DeepSeek-chain/Nemotron (NVIDIA NIM) dengan `complete()` seragam; `ai_resilient_client.py` menangani proxy (diberikan langsung ke transport httpx), cooldown per jalur, dan penemuan model otomatis saat 404.
 
@@ -155,7 +157,7 @@ Nilai berlabel *placeholder* dikalibrasi lewat `calibrate`, `scan-report`, `chec
 ## 10. Peta uji (`tests/`, semua tanpa jaringan nyata)
 
 `test_features_strategies` (fitur, strategi, stats, scanner, position manager) · `test_engine_v2` (runner v2 end-to-end tiruan) ·
-`test_guard_proposal` (guard, proposal, risiko acak 300 seed, panel async) · `test_parliament` (sidang, kuorum, mandat, keamanan) ·
+`test_guard_proposal` (guard, proposal, risiko acak 300 seed, panel async) · `test_parliament` (sidang, kuorum, mandat, keamanan) · `test_forecast_learning` (parsing forecast opsional, rencana awal parlemen/scanner, evaluasi R trade/veto, lessons, laporan) ·
 `test_router_dynamic` (penemuan model, cooldown, proxy) · `test_data_resilience` (bursa kotor, cache negatif, error counter) ·
 `test_chaos_boundaries` (timeout/lambat, 429 berulang, panel AI mati, candle rusak sambil stop dan batas rugi tetap berjalan) ·
 `test_ops_tools` (stres, kelayakan, watchdog, deadman, kalibrasi, kill switch, gerbang live, CLI) · `test_indodax_v2` + `fake_indodax`
@@ -195,6 +197,7 @@ deterministik; uji v2 mengaktifkannya sendiri.
 | Bayangan A/B + laporan + gerbang live (`report`, `check-live`) | **Terpasang & teruji** |
 | Parlemen `shadow` dan `lead` (usulan, niat ber-TTL, tinjauan posisi), kuorum dinamis | **Terpasang & teruji dengan klien AI tiruan**; belum diuji ke provider nyata |
 | Usulan kandidat independen AI (`ai.propose`: AI menunjuk pair, rencana & pagar Python) | **Terpasang & teruji**; hanya mengisi slot kosong saat `role: lead`, tidak menambah sidang/entri, Bot A tidak tercemar; keandalan provider nyata belum diuji |
+| Rencana awal (forecast) Parlemen/scanner AI + evaluasi R + `forecast_report`/lessons | **Terpasang & teruji dengan klien AI tiruan**; tidak mengubah stop/target/order; akurasi prediksi nyata belum terbukti |
 | Kill switch, heartbeat, `watchdog`, skrip PowerShell | **Terpasang & teruji** |
 | Observability: log JSON + correlation ID + metrik health/risiko/AI/data, redaksi | **Terpasang & teruji**; metrik lokal di proses/heartbeat, belum ada backend monitoring terpusat |
 | Validasi konfigurasi + overlay `dev/test/production` | **Terpasang & teruji**; overlay tidak memuat rahasia dan default tetap paper |
