@@ -363,6 +363,13 @@ class Bot:
             self._drop_meta(pair)
             # --- Ulasan pasca-trade: bandingkan thesis vs hasil aktual ---
             self._write_trade_review(pair, pos, pnl, reason, now)
+            # --- Kalibrasi bobot fraksi parlemen dari hasil nyata ---
+            parliament = getattr(self.analyst, "parliament", None)
+            if parliament is not None and hasattr(parliament, "update_faction_weights_from_outcome"):
+                try:
+                    parliament.update_faction_weights_from_outcome(pair, pnl > 0)
+                except Exception as exc:
+                    print(f"[bot] update bobot fraksi {pair} gagal: {type(exc).__name__}")
         else:
             self.store.open_position(Position(pair, pos.qty - fill.qty, pos.entry_price, pos.stop_price,
                                               pos.cost_idr - cost_part, pos.ts))
@@ -590,8 +597,8 @@ class Bot:
         try:
             rows = self.store.decisions("trade_thesis", 50)
             thesis = None
-            for _, ts, p, payload in reversed(rows):
-                if p.get("pair") == pair:
+            for _, ts, p, payload in rows:  # store.decisions() sudah ORDER BY id DESC (terbaru di depan)
+                if p == pair and isinstance(payload, dict):
                     thesis = payload
                     break
             if not thesis:

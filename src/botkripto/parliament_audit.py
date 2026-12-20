@@ -60,9 +60,10 @@ def evaluate_pending(store, market, cfg: dict, now: float | None = None, max_per
         if outcome is None:
             continue
         store.log(pair, "veto_outcome", {"ref": audit_id, "pair": pair, **outcome})
-        # Perbarui bobot fraksi berdasarkan hasil nyata (skor Brier)
+        # Perbarui bobot fraksi berdasarkan hasil nyata (skor Brier): True bila target tercapai sebelum stop.
         if parliament is not None and hasattr(parliament, "update_faction_weights_from_outcome"):
-            parliament.update_faction_weights_from_outcome(pair, outcome.get("veto_correct", False))
+            if outcome.get("result") in ("target_first", "stop_first"):
+                parliament.update_faction_weights_from_outcome(pair, outcome["result"] == "target_first")
         count += 1
     return count
 

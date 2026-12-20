@@ -176,3 +176,86 @@ def test_config_rotasi_rr_feasible_and_parliament_kimi_primary_claude_backup():
         assert chain[0] != "claude", f"claude tidak boleh primary pada fraksi {fid}"
         assert "claude" in chain, f"claude tetap tersedia sebagai backup pada fraksi {fid}"
 
+
+def test_write_trade_review_uses_latest_thesis_and_saves_review():
+    from botkripto.broker import PaperBroker
+    from botkripto.risk import RiskManager
+    from botkripto.runner import Bot
+    from botkripto.store import Position, Store
+
+    class NoopNotif:
+        enabled = False
+
+        def send(self, text):
+            pass
+
+        def poll_messages(self, *a, **k):
+            return []
+
+    class NoopMkt:
+        def last_price(self, pair):
+            return 100.0
+
+        def candles(self, pair):
+            return _make_df()
+
+    c = cfg()
+    store = Store()
+    bot = Bot(c, store, NoopMkt(), PaperBroker(c), RiskManager(c, store), object(), NoopNotif(), lambda: {})
+    store.log("BTC/IDR", "trade_thesis", {
+        "pair": "BTC/IDR", "thesis": "sinyal:lama", "exit_conditions": "stop:2%", "entry_price": 90.0, "ts": 1.0,
+    })
+    store.log("BTC/IDR", "trade_thesis", {
+        "pair": "BTC/IDR", "thesis": "sinyal:terbaru", "exit_conditions": "stop:3%", "entry_price": 100.0, "ts": 2.0,
+    })
+    pos = Position("BTC/IDR", 1.0, 100.0, 97.0, 100.0, 2.0)
+    bot._write_trade_review("BTC/IDR", pos, 10.0, "target", 3.0)
+    reviews = store.decisions("trade_review", 10)
+    assert len(reviews) == 1
+    assert reviews[0][3]["thesis"] == "sinyal:terbaru"
+    assert reviews[0][3]["thesis_correct"] is True
+
+
+def test_parliament_audit_passes_target_first_not_veto_correct():
+    import time
+    from botkripto import parliament_audit
+    from botkripto.store import Store
+
+    class FakeParl:
+        def __init__(self):
+            self.calls = []
+
+        def update_faction_weights_from_outcome(self, pair, target_hit_first):
+            self.calls.append((pair, target_hit_first))
+
+    class FakeMkt:
+        def __init__(self, df):
+            self._df = df
+
+        def candles(self, pair):
+            return self._df
+
+    store = Store()
+    old_ts = time.time() - 72 * 3600
+    store.db.execute(
+        "INSERT INTO decisions(ts,pair,kind,payload) VALUES(?,?,?,?)",
+        (old_ts, "BTC/IDR", "veto_audit",
+         '{"price":100.0,"stop":95.0,"target":110.0,"reason":"uji"}'),
+    )
+    store.db.commit()
+    idx = pd.date_range(pd.Timestamp(old_ts, unit="s", tz="UTC"), periods=5, freq="4h")
+    df = pd.DataFrame({
+        "open": [100, 101, 105, 108, 111],
+        "high": [102, 106, 112, 112, 112],
+        "low": [99, 100, 104, 107, 110],
+        "close": [101, 105, 110, 111, 111],
+        "volume": [10, 10, 10, 10, 10],
+    }, index=idx)
+    parl = FakeParl()
+    c = cfg()
+    c["parliament"]["audit_horizon_hours"] = 48
+    n = parliament_audit.evaluate_pending(store, FakeMkt(df), c, now=time.time(), parliament=parl)
+    assert n == 1
+    assert parl.calls == [("BTC/IDR", True)]
+
+
