@@ -89,11 +89,11 @@ def _slippage_from_depth(depth: dict | None, amount_idr: float) -> float | None:
         bid_depth = float(depth.get("bid_depth_idr", 0))
         if ask_depth <= 0 or bid_depth <= 0:
             return None
-        # Slippage estimasi: proporsi order terhadap kedalaman, dikalikan spread
+        # Slippage estimasi (dalam persen): proporsi ukuran order terhadap kedalaman x spread_pct
         spread_pct = float(depth.get("spread_pct", 0))
         ratio = amount_idr / max(ask_depth, bid_depth)
-        est_slippage = spread_pct * ratio * 100  # perkiraan mencolok
-        return round(min(est_slippage, 10.0), 3)  # cap 10%
+        est_slippage = spread_pct * ratio
+        return round(min(max(est_slippage, 0.0), 10.0), 3)  # cap 10%
     except (TypeError, ValueError):
         return None
 
@@ -113,7 +113,10 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
     btc = mains.get(btc_pair)
 
     # --- Gerbang rezim BTC: blokir entri pair LAIN saat BTC downtrend ---
-    btc_ok, btc_reason = _btc_regime_ok(btc, cfg)
+    # Gunakan frame 1j bila tersedia agar selaras dengan komentar konfigurasi btc_regime_ma_fast/slow.
+    btc_frame = frames.get(btc_pair)
+    btc_regime_df = btc_frame.get("1h") if isinstance(btc_frame, dict) and btc_frame.get("1h") is not None else btc
+    btc_ok, btc_reason = _btc_regime_ok(btc_regime_df, cfg)
 
     rs = {p: features.relative_strength(df, btc) for p, df in mains.items() if p != btc_pair}
     rank = features.percentile_rank(rs, min_count=4)
@@ -182,9 +185,10 @@ def scan(frames: dict, cfg: dict, *, only=None, open_pairs=(), disabled=(), enab
             if sample_ok and stats is not None and stats["expectancy"] <= 0:
                 result.reject("ekspektasi_negatif", pair)
                 continue
-            # --- Slippage dari kedalaman order book untuk ukuran order sebenarnya ---
+            # --- Slippage dari kedalaman order book untuk ukuran order minimum (diperiksa ulang ukuran asli di runner) ---
             depth = depths.get(pair)
-            slippage_est = _slippage_from_depth(depth, entry * 1.0)  # akan diperbarui ukuran order di runner
+            order_idr = float(r.get("min_order_idr", 50000.0) or 50000.0)
+            slippage_est = _slippage_from_depth(depth, order_idr)
             if slippage_est is not None and slippage_est > 1.0:
                 # Kurangi RR efektif karena slippage
                 rr = max(0.0, rr - slippage_est / 100.0)

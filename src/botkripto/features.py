@@ -183,7 +183,7 @@ def method_evidence(feat: dict, ctx: dict, sig, cfg: dict) -> dict:
 
     if strategy in ("tren", "ekspansi_volatilitas") and breakout:
         min_volume = float(strat_cfg.get("min_volume_ratio", 1.0))
-        breakout_vote = ("support" if feat["close"] > feat["breakout_high"]
+        breakout_vote = ("support" if feat["close"] >= feat["breakout_high"]
                          and isinstance(volume, (int, float)) and volume >= min_volume else "against")
     else:
         breakout_vote = "neutral"

@@ -758,6 +758,8 @@ class KimiAnalyst:
         if not model or not api_key:
             raise RuntimeError("Kimi belum dikonfigurasi (MOONSHOT_API_KEY dan KIMI_MODEL)")
         base_url = os.environ.get(self.cfg.get("base_url_env", "KIMI_BASE_URL"), self.DEFAULT_BASE_URL).rstrip("/")
+        if not security.is_safe_base_url(base_url):
+            raise RuntimeError("KIMI_BASE_URL harus menggunakan https")
         payload = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
         ], "max_completion_tokens": _tokens(self.cfg, kind)}
@@ -883,17 +885,22 @@ class NemotronAnalyst:
         return (os.environ.get(self.cfg.get("api_key_env", "NEMOTRON_API_KEY"))
                 or os.environ.get("NEMOTRON_API_KEY"))
 
+    def _model(self) -> str:
+        return (os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL"))
+                or self.cfg.get("default_model", "") or "")
+
     def chat_configured(self) -> bool:
-        return bool(os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL")) and self._api_key())
+        return bool(self._model() and self._api_key())
 
     def _generate(self, system: str, prompt: str, kind: str = "chat") -> str:
-        model = (os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL"))
-                 or self.cfg.get("default_model", ""))
+        model = self._model()
         api_key = self._api_key()
         if not model or not api_key:
             raise RuntimeError("Nemotron belum dikonfigurasi (NEMOTRON_API_KEY dan NEMOTRON_MODEL)")
         base_url = (os.environ.get(self.cfg.get("base_url_env", "NEMOTRON_BASE_URL"))
                     or self.cfg.get("default_base_url", self.DEFAULT_BASE_URL)).rstrip("/")
+        if not security.is_safe_base_url(base_url):
+            raise RuntimeError("NEMOTRON_BASE_URL harus menggunakan https")
         # Mode berpikir: default nyala untuk chat, mati untuk decision/quick (JSON rapi, tidak takut
         # token reasoning habis seperti kasus Claude di masa lalu).
         default_thinking = {"decision": False, "chat": True, "quick": False}.get(kind, False)
@@ -972,8 +979,7 @@ class NemotronAnalyst:
 
     def complete(self, system: str, prompt: str, kind: str = "decision", json_mode: bool = False) -> Completion:
         return Completion(self._generate(system, prompt, kind), "nemotron",
-                          os.environ.get(self.cfg.get("model_env", "NEMOTRON_MODEL"), ""),
-                          "nvidia", "nemotron")
+                          self._model(), "nvidia", "nemotron")
 
     def review(self, pair: str, sig, ctx: dict) -> Verdict:
         try:
@@ -1114,10 +1120,20 @@ class Analyst:
         ctx_ai = {**ctx, "ai_scan_universe": summary, "max_proposals": maximum}
         timeout = self._stage_timeout()
         err = lambda p, exc: CandidateRecommendation(reason=f"usulan {p.name} gagal: {_provider_error(exc)}")
-        names = [p.name for p in self.providers]
-        opinions = dict(zip(names, _fan_out(self.providers, lambda p: p.propose_candidates(ctx_ai, maximum),
+        active = []
+        for p in self.providers:
+            checker = getattr(p, "chat_configured", None)
+            try:
+                if checker is None or checker():
+                    active.append(p)
+            except Exception:
+                continue
+        if not active:
+            return []
+        names = [p.name for p in active]
+        opinions = dict(zip(names, _fan_out(active, lambda p: p.propose_candidates(ctx_ai, maximum),
                                             err, timeout)))
-        # Mayoritas penyedia harus menyebut pair yang sama; satu suara tidak cukup.
+        # Mayoritas penyedia aktif/terkonfigurasi harus menyebut pair yang sama; satu suara tidak cukup.
         required = len(names) // 2 + 1
         pair_votes: dict[str, list] = {}
         for name, verdict in opinions.items():

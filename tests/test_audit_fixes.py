@@ -1,0 +1,161 @@
+"""Uji regresi untuk temuan audit parlemen, scanner, fitur, dan adaptor AI."""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from botkripto import features, parliament_engine as pe, scanner
+from botkripto.ai import Analyst, CandidateRecommendation, KimiAnalyst, NemotronAnalyst
+from botkripto.ai_resilient_client import vendor_of
+from botkripto.strategies import StrategySignal
+from helpers import cfg
+
+
+def _make_df(n: int = 260, start_price: float = 1000.0, step: float = 2.0, freq: str = "4h") -> pd.DataFrame:
+    idx = pd.date_range("2026-01-01", periods=n, freq=freq, tz="UTC")
+    closes = [start_price + i * step for i in range(n)]
+    return pd.DataFrame({
+        "open": [c - 0.5 for c in closes],
+        "high": [c + 1.0 for c in closes],
+        "low": [c - 1.0 for c in closes],
+        "close": closes,
+        "volume": [1000.0] * n,
+    }, index=idx)
+
+
+def test_slippage_from_depth_uses_order_amount_without_double_percent():
+    depth = {"spread_pct": 0.5, "ask_depth_idr": 50_000_000.0, "bid_depth_idr": 50_000_000.0}
+    est = scanner._slippage_from_depth(depth, 50_000.0)
+    # 0.5 * (50_000 / 50_000_000) = 0.0005 -> dibulatkan 0.001
+    assert est == pytest.approx(0.001, abs=1e-6)
+    assert est < 0.05
+
+
+def test_method_evidence_breakout_matches_strategy_ge():
+    c = cfg()
+    feat = {
+        "close": 100.0,
+        "breakout_high": 100.0,
+        "volume_ratio_20": 1.5,
+        "rsi": 55.0,
+        "momentum_20_pct": 5.0,
+        "atr_pct": 0.02,
+    }
+    sig = StrategySignal("tren", "buy", 100.0, 96.0, 0.04, 0.02, 110.0, "uji", {}, "tren_naik")
+    ctx = {"regime": "tren_naik", "mtf": {"aligned": 3, "of": 3}, "rs_pct": 5.0, "rs_rank": 90.0}
+    ev = features.method_evidence(feat, ctx, sig, c)
+    assert ev["methods"]["breakout_volume"] == "support"
+
+
+def test_nemotron_uses_default_model_when_env_unset(monkeypatch):
+    monkeypatch.setenv("NEMOTRON_API_KEY", "nv-test-key")
+    monkeypatch.delenv("NEMOTRON_MODEL", raising=False)
+    analyst = NemotronAnalyst({"default_model": "nvidia/nemotron-3.5-super-vl-120b-a12b"})
+    assert analyst.chat_configured() is True
+    assert analyst._model() == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+
+
+def test_vendor_of_recognizes_nvidia_nemotron():
+    assert vendor_of("https://integrate.api.nvidia.com/v1", "nvidia/nemotron-3.5-super-vl-120b-a12b") == "nvidia"
+    assert vendor_of("https://example.com/v1", "nemotron-test") == "nvidia"
+
+
+def test_kimi_and_nemotron_reject_insecure_http_url(monkeypatch):
+    monkeypatch.setenv("MOONSHOT_API_KEY", "sk-test")
+    monkeypatch.setenv("KIMI_MODEL", "kimi-test")
+    monkeypatch.setenv("KIMI_BASE_URL", "http://insecure.example.com/v1")
+    with pytest.raises(RuntimeError, match="https"):
+        KimiAnalyst({})._generate("sys", "user", "decision")
+
+    monkeypatch.setenv("NEMOTRON_API_KEY", "nv-test")
+    monkeypatch.setenv("NEMOTRON_MODEL", "nemotron-test")
+    monkeypatch.setenv("NEMOTRON_BASE_URL", "http://insecure.example.com/v1")
+    with pytest.raises(RuntimeError, match="https"):
+        NemotronAnalyst({})._generate("sys", "user", "decision")
+
+
+def test_independent_propose_counts_only_configured_providers():
+    class Prov:
+        def __init__(self, name, pairs, configured=True):
+            self.name, self.pairs, self._configured = name, pairs, configured
+
+        def chat_configured(self):
+            return self._configured
+
+        def propose_candidates(self, ctx, maximum):
+            return CandidateRecommendation(self.pairs[:maximum], {}, 0.7, "ok", [])
+
+    c = cfg()
+    df = _make_df()
+    analyst = object.__new__(Analyst)
+    analyst.cfg = c["ai"]
+    analyst.parliament = None
+    analyst.providers = [
+        Prov("claude", ["ETH/IDR"], configured=True),
+        Prov("gemini", ["ETH/IDR"], configured=True),
+        Prov("kimi", [], configured=True),
+        Prov("deepseek", [], configured=False),
+        Prov("nemotron", [], configured=False),
+    ]
+    uni = [{"pair": "ETH/IDR", "df": df, "price": 1500.0, "summary": {"pair": "ETH/IDR", "harga": 1500.0}}]
+    out = analyst.independent_propose(uni, {}, 2)
+    assert [item["pair"] for item in out] == ["ETH/IDR"]
+
+
+def test_parliament_records_candidate_brief_fields_and_does_not_loosen_size():
+    class FakeProv:
+        def __init__(self, name, vendor, r1_size, r2_size):
+            self.name, self.vendor, self.r1_size, self.r2_size = name, vendor, r1_size, r2_size
+            self.calls = 0
+
+        def chat_configured(self):
+            return True
+
+        def complete(self, system, user, kind="decision", json_mode=False):
+            self.calls += 1
+            if "BABAK 1" in system:
+                text = (
+                    "<critical_scratchpad>ok</critical_scratchpad>"
+                    f'{{"vote":"BUY","confidence":0.8,"position_size_multiplier":{self.r1_size},'
+                    '"answer":"ya","key_arguments":[],"risk_considerations":[],"risk_flags":[]}'
+                )
+            else:
+                text = (
+                    "<critical_scratchpad>ok</critical_scratchpad>"
+                    f'{{"vote":"APPROVE","agreed_position_multiplier":{self.r2_size},'
+                    '"amendment":"","answer":"ya","key_arguments":[],"risk_considerations":[],"risk_flags":[]}'
+                )
+            return type("C", (), {"text": text, "model": self.name, "vendor": self.vendor, "route": self.name, "failed_routes": []})()
+
+    providers = {
+        "claude": FakeProv("claude", "anthropic", r1_size=0.9, r2_size=0.4),
+        "kimi": FakeProv("kimi", "moonshot", r1_size=0.8, r2_size=0.5),
+        "deepseek": FakeProv("deepseek", "deepseek", r1_size=0.7, r2_size=0.6),
+    }
+    p_cfg = {
+        "min_quorum": 3,
+        "faction_weights": {"makro": 0.9, "kuantitatif": 1.0, "oposisi": 1.0},
+        "factions": [
+            {"id": "makro", "chain": ["claude"]},
+            {"id": "kuantitatif", "chain": ["kimi"]},
+            {"id": "oposisi", "chain": ["deepseek"]},
+        ],
+    }
+    parl = pe.CryptoParliament(p_cfg, providers, {"mode": "paper"})
+    task = pe.Task("trade", data={
+        "candidate": {
+            "pair": "BTC/IDR",
+            "harga_sekarang": 1_000_000_000.0,
+            "stop": 970_000_000.0,
+            "target_1": 1_090_000_000.0,
+        }
+    })
+    res = parl.convene(task)
+    assert res.decision == "BUY"
+    # Harus memakai batas paling ketat (min dari Babak 2 = 0.4), bukan rata-rata tertimbang Babak 1 (~0.79)
+    assert res.position_size_factor == pytest.approx(0.4, abs=1e-6)
+    assert len(parl._prediction_log) == 3
+    for row in parl._prediction_log:
+        assert row["entry"] == 1_000_000_000.0
+        assert row["stop"] == 970_000_000.0
+        assert row["target"] == 1_090_000_000.0

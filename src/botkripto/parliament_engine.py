@@ -698,9 +698,11 @@ class CryptoParliament:
                     continue
                 fid = seat.mandates[0].id if seat.mandates else seat.key
                 prob = float(outcome.data.get("confidence", 0.0))
-                entry = task.data.get("candidate", {}).get("price", 0.0)
-                stop = task.data.get("candidate", {}).get("signal", {}).get("stop_price", 0.0)
-                target = task.data.get("candidate", {}).get("signal", {}).get("target_1", 0.0)
+                cand = task.data.get("candidate") or {}
+                sig = cand.get("signal") if isinstance(cand.get("signal"), dict) else {}
+                entry = cand.get("harga_sekarang", cand.get("price", 0.0))
+                stop = cand.get("stop", sig.get("stop_price", 0.0))
+                target = cand.get("target_1", sig.get("target_1", 0.0))
                 pairs_probs.append({
                     "faction_id": fid,
                     "pair": task.data.get("candidate", {}).get("pair", ""),
@@ -717,8 +719,8 @@ class CryptoParliament:
                     "position_size_multiplier": outcome.data.get("position_size_multiplier", 0.0),
                 })
             self.record_faction_predictions(task, pairs_probs)
-            # Terapkan bobot fraksi pada position_size_factor
-            if seat_votes and decision in ("BUY", "round2"):
+            # Simpan suara kursi Babak 1; penerapan bobot fraksi hanya boleh memperkecil (tidak melonggarkan min Babak 2)
+            if seat_votes and (decision == "BUY" or stage == "round2"):
                 result.faction_weighted_size = self._apply_faction_weights(
                     result.position_size_factor, seat_votes
                 )
@@ -759,10 +761,11 @@ class CryptoParliament:
                 size = min(cast(Any, o.data)["agreed_position_multiplier"] for o in r2.values() if o.status == "ok" and o.data is not None)
             else:
                 size = min(cast(Any, o.data)["position_size_multiplier"] for _, o in outcomes if o.status == "ok" and o.data is not None)
-        # Terapkan kalibrasi bobot fraksi (skor Brier) hanya jika bobot telah berubah dari default
-        if result.faction_weighted_size is not None and any(
+        # Terapkan kalibrasi bobot fraksi (skor Brier) hanya jika bobot telah berubah dari default;
+        # tidak boleh memperbesar ukuran di atas batas konservatif `min(...)` hasil konsensus.
+        if decision == "BUY" and result.faction_weighted_size is not None and any(
                 w != 1.0 for w in self.faction_weights.values()):
-            size = result.faction_weighted_size
+            size = min(size, result.faction_weighted_size)
         ok_outcomes = [o for _, o in outcomes if o.status == "ok"]
         result.decision, result.reason = decision, why
         result.position_size_factor = round(max(0.0, min(1.0, size)), 3)

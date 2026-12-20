@@ -62,6 +62,8 @@ def vendor_of(base_url: str, model: str) -> str:
         return "google"
     if "moonshot" in host or "kimi" in m:
         return "moonshot"
+    if "nvidia" in host or "nemotron" in m:
+        return "nvidia"
     if "openrouter" in host:
         return m.split("/", 1)[0] if "/" in m else "openrouter"
     if "groq" in host:
