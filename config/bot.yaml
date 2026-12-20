@@ -57,7 +57,7 @@ strategies:
   tren: {min_volume_ratio: 1.2, target_atr: 3.0, min_mtf: 2}
   pullback: {rsi_min: 38, rsi_max: 62, target_atr: 2.5}
   mean_reversion: {rsi_max: 32, max_fast_slow_pct: 1.0}
-  rotasi: {rs_rank_min: 75, rs_min_pct: 3.0, stop_atr: 1.8, target_atr: 3.2}
+  rotasi: {rs_rank_min: 75, rs_min_pct: 3.0, stop_atr: 1.8, target_atr: 4.0}
   ekspansi_volatilitas: {min_squeeze: 4, min_volume_ratio: 1.5, stop_atr: 1.5, target_atr: 3.5}
 
 profil_aktif: konservatif        # paper boleh agresif; live pertama konservatif
@@ -232,12 +232,12 @@ parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengamb
   round_timeout_seconds: 150
   chat_sessions_per_hour: 40     # pembatas biaya sidang dari chat
   audit_horizon_hours: 48        # veto dinilai setelah horizon ini (apakah veto benar?)
-  general_chat_order: [gemini, deepseek, claude, kimi]   # chat non-kripto: AI aktif pertama (pintar + hemat)
+  general_chat_order: [gemini, deepseek, kimi, nemotron, claude]   # chat non-kripto: AI aktif pertama; claude backup
   provider_concurrency: {kimi: 1}                        # tier Kimi rendah: 1 permintaan sekaligus
   factions:                      # chain = urutan provider; fraksi nonaktif hanya bila SELURUH rantainya gagal
-    - {id: makro, chain: [claude, gemini, nemotron]}
-    - {id: kuantitatif, chain: [kimi, gemini, nemotron]}
-    - {id: oposisi, chain: [deepseek, nemotron]}
+    - {id: makro, chain: [gemini, nemotron, claude]}
+    - {id: kuantitatif, chain: [kimi, nemotron, gemini, claude]}
+    - {id: oposisi, chain: [deepseek, nemotron, claude]}
   # Kalibrasi anggota parlemen: bobot tiap fraksi disesuaikan dari akurasi prediksi (skor Brier)
   # terhadap hasil nyata (target tercapai sebelum stop kena). Bobot dikalikan dengan position_size_multiplier.
   faction_weights:               # diisi otomatis dari kalibrasi; default 1.0 semua fraksi

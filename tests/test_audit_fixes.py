@@ -159,3 +159,20 @@ def test_parliament_records_candidate_brief_fields_and_does_not_loosen_size():
         assert row["entry"] == 1_000_000_000.0
         assert row["stop"] == 970_000_000.0
         assert row["target"] == 1_090_000_000.0
+
+
+def test_config_rotasi_rr_feasible_and_parliament_kimi_primary_claude_backup():
+    from pathlib import Path
+    import yaml
+
+    raw = yaml.safe_load((Path(__file__).resolve().parents[1] / "config" / "bot.yaml").read_text(encoding="utf-8"))
+    rotasi = raw["strategies"]["rotasi"]
+    min_rr = float(raw["risk"]["min_rr_entry"])
+    assert float(rotasi["target_atr"]) / float(rotasi["stop_atr"]) > min_rr
+
+    factions = {f["id"]: f["chain"] for f in raw["parliament"]["factions"]}
+    assert factions["kuantitatif"][0] == "kimi"
+    for fid, chain in factions.items():
+        assert chain[0] != "claude", f"claude tidak boleh primary pada fraksi {fid}"
+        assert "claude" in chain, f"claude tetap tersedia sebagai backup pada fraksi {fid}"
+

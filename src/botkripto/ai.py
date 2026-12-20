@@ -760,7 +760,7 @@ class KimiAnalyst:
         base_url = os.environ.get(self.cfg.get("base_url_env", "KIMI_BASE_URL"), self.DEFAULT_BASE_URL).rstrip("/")
         if not security.is_safe_base_url(base_url):
             raise RuntimeError("KIMI_BASE_URL harus menggunakan https")
-        payload = {"model": model, "messages": [
+        payload: dict[str, Any] = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
         ], "max_completion_tokens": _tokens(self.cfg, kind)}
         effort = self.cfg.get("reasoning_effort")  # low|high|max; kosong = default server (max)
@@ -907,7 +907,7 @@ class NemotronAnalyst:
         raw_thinking = self.cfg.get("enable_thinking")
         enable_thinking = bool(raw_thinking.get(kind, default_thinking) if isinstance(raw_thinking, dict)
                                else (default_thinking if raw_thinking is None else raw_thinking))
-        payload = {"model": model, "messages": [
+        payload: dict[str, Any] = {"model": model, "messages": [
             {"role": "system", "content": system}, {"role": "user", "content": prompt},
         ], "max_completion_tokens": _tokens(self.cfg, kind)}
         if enable_thinking:
