@@ -467,6 +467,29 @@ slippage order Rp50–200 ribu di pair teratas ~0%; rate limit resmi 180 permint
 `history_v2` memotong satu respons di ~649 candle 1 jam sehingga paginasi wajib di semua mode; fee taker resmi 0,20%
 (config tetap 0,30% agar pagar RR konservatif); minimum order resmi Rp10.000 (bot tetap Rp50.000).
 
+### Menilai kegunaan forecast (use case 2026-12-22)
+
+Forecast sengaja **bukan sinyal entry**. Untuk menguji apakah strukturnya (arah, target, invalidasi, horizon)
+berguna, jalankan replay historis dengan aturan deterministik dan biaya penuh dari `fees:`:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\uji_forecast.py            # 12 pair IDR, 2.881 candle 1 jam/pair
+.\.venv\Scripts\python.exe scripts\uji_forecast.py --sweep    # grid target/stop/horizon
+```
+
+Hasil apa adanya pada 12 pair IDR (15 Agu–13 Des 2026, biaya roundtrip 1,05%):
+
+- **Momentum**: edge arah **−3,5 pp** vs base rate; rata-rata R **−0,53**; 0/12 pair R positif.
+- **Mean-reversion**: edge arah **+3,5 pp**; rata-rata R **−0,42**; 1/12 pair R positif.
+- **Grid 48 titik operasi** (target 5–15%, stop 2–5%, horizon 24–96 jam): **0/48** menghasilkan R bersih positif.
+
+Kesimpulan: forecast **belum terbukti berguna sebagai penentu arah/entry**. Edge arah hanya beberapa poin
+persentase dan tidak menutup biaya roundtrip 1,05% (2,26× ATR median BTC/IDR; 1,23× ATR median 12 pair).
+Forecast tetap berguna sebagai **alat audit dan pembelajaran** — mencatat hipotesis, menilai arah/target/horizon,
+dan menjadi alasan abstain — bukan sebagai sinyal beli. Jangan menaikkan ukuran posisi atau melonggarkan pagar
+karena forecast. Replay ini memakai aturan deterministik, bukan model AI; akurasi provider nyata tetap belum
+terbukti sampai ada ≥ 30 forecast nyata yang dinilai.
+
 **Masih berstatus placeholder / belum terverifikasi:** `min_sample_trades`, `min_sample_risk_idr`, `corr_threshold`,
 `depth_multiple`, `time_stop_bars`, `event_blackout_hours`, tarif pajak penjualan, serta parameter strategi. Backtest
 120 hari hanya menghasilkan 6 trade — **terlalu kecil untuk menyimpulkan performa**; jalankan paper trading minimal
