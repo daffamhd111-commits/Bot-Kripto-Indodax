@@ -60,6 +60,22 @@ Dilarang mengusulkan: manipulasi pasar, leverage, martingale, menjauhkan stop, a
 Tidak ada jaminan untung atau nol rugi; jangan pernah mengklaimnya.
 Berpikirlah bebas di <critical_scratchpad>, lalu akhiri dengan satu objek JSON sesuai skema."""
 
+FORECAST_SKILL = """\
+KETERAMPILAN WAJIB PARLEMEN -- FORECAST SEBAGAI VARIABEL KEPUTUSAN (tugas trade):
+Forecast BUKAN hiasan dan BUKAN opsional. Setiap kursi, faksi, dan model WAJIB menyusun forecast sendiri di Babak 1
+sebelum memilih vote, lalu memakai forecast itu sebagai variabel keputusan untuk memilih koin yang layak ditradingkan:
+1. Isi lengkap: forecast_arah (NAIK|TURUN|SAMPING), forecast_horizon_jam (1..168), forecast_target_harga (>0),
+   forecast_invalidasi_harga (>0), forecast_alasan (1 kalimat). Level wajib dihitung dari harga di data; jangan mengarang.
+2. Vote harus koheren dengan forecast: BUY hanya sah bila forecast NAIK dengan target di atas harga dan target menutup
+   biaya putaran (lihat syarat_forecast: target_min_layak) serta invalidasi di bawah harga. Bila forecast SAMPING/TURUN
+   atau target tidak menutup biaya, JANGAN BUY -- pilih HOLD (atau SELL bila pandangan bearish kuat).
+3. SELL harus disertai forecast TURUN yang konsisten (target di bawah harga, invalidasi di atas harga).
+   HOLD boleh dengan arah apa pun asal level konsisten dengan harga.
+4. Target, stop, dan ukuran resmi order tetap dihitung dan dikunci Python; forecast tidak mengubah order resmi.
+5. Forecast yang hilang, rusak, tidak konsisten dengan harga, atau tidak koheren dengan vote membuat suara TIDAK SAH
+   (gagal-tertutup, dihitung HOLD). Di Babak 2, APPROVE hanya sah bila forecast Babak 1 Anda mendukung BUY (NAIK
+   dan target menutup biaya putaran)."""
+
 PARLIAMENT_RULES = """\
 Kamu adalah anggota sidang Parlemen AI untuk bot kripto spot Indodax dengan batas rugi sangat kecil.
 Kamu HANYA memberi suara dan analisis. Kamu bukan pembuat order: aturan deterministik dan manajer risiko tetap
@@ -89,10 +105,15 @@ Khusus entri BUY, tambahkan field usulan (semua OPSIONAL, hanya boleh memperkeci
 "harga_limit": harga maksimum yang mau dibayar (harus di antara -2% dan +0,3% dari harga_sekarang; tidak mengejar harga),
 "ttl_menit": 1..60 (order dibatalkan bila belum terisi), "target_1": target jual pertama (tidak boleh melebihi target telemetri).
 Stop dihitung Python; kamu tidak dapat menurunkannya.
-RENCANA/FORECAST (opsional; untuk rencana awal dan evaluasi pembelajaran, TIDAK mengubah order/stop/target):
-bila diisi, isi lengkap: "forecast_arah":"NAIK|TURUN|SAMPING", "forecast_horizon_jam" (1..168),
-"forecast_target_harga" (angka > 0; NAIK di atas harga, TURUN di bawah harga), "forecast_invalidasi_harga" (angka > 0),
-"forecast_alasan" (1 kalimat). Forecast adalah hipotesis bersyarat, bukan janji; dinilai setelah hasil nyata dengan imbalan R."""
+FORECAST WAJIB (semua kursi/model, Babak 1): isi lengkap "forecast_arah":"NAIK|TURUN|SAMPING",
+"forecast_horizon_jam" (1..168), "forecast_target_harga" (angka > 0; NAIK di atas harga, TURUN di bawah harga),
+"forecast_invalidasi_harga" (angka > 0; NAIK di bawah harga, TURUN di atas harga), "forecast_alasan" (1 kalimat).
+Forecast adalah variabel keputusan: tentukan forecast dulu, lalu vote. BUY wajib forecast NAIK dengan target >= target_min_layak
+(di data candidate.syarat_forecast) dan invalidasi < harga. Forecast hilang/rusak/tidak koheren = suara tidak sah."""
+
+TRADE_R2_EXTRA = """\
+Khusus tugas trade, Babak 2 hanya sah APPROVE bila forecast Babak 1 kursimu mendukung BUY: arah NAIK, level konsisten
+dengan harga, dan target menutup biaya putaran (lihat forecast_layak_buy pada ringkasan_babak1). Bila tidak, pilih VETO."""
 
 REVIEW_SCHEMA = """\
 TINJAUAN POSISI TERBUKA (tiap candle). JSON final: {"aksi_posisi":"TAHAN|KETATKAN_STOP|JUAL_DINI",
@@ -104,9 +125,10 @@ TASK_SEMANTICS = {
     "review": ("Tugas: meninjau posisi terbuka. Pilih TAHAN bila tidak ada alasan kuat; JUAL_DINI bila momentum jenuh "
                "atau tesis/forecast gugur; KETATKAN_STOP untuk mengunci untung. Bandingkan rencana_forecast dan umur "
                "posisi dengan kondisi sekarang. Angka (skor kejenuhan, untung dalam R) dari Python."),
-    "trade": ("Tugas: menilai SATU sinyal entri beli yang sudah lolos aturan deterministik. BUY = setujui entri ini; "
-              "HOLD = tolak/tunggu; SELL = pandangan bearish kuat. Angka candidate dihitung Python. "
-              "Bandingkan urutan histori tren dan keselarasan MTF; cari penguatan, pelemahan, atau transisi. "
+    "trade": ("Tugas: menilai SATU sinyal entri beli yang sudah lolos aturan deterministik. WAJIB menyusun forecast lebih "
+              "dulu (lihat keterampilan forecast), lalu memilih vote: BUY = forecast NAIK yang targetnya menutup biaya "
+              "putaran; HOLD = tolak/tunggu; SELL = pandangan bearish kuat dengan forecast TURUN. Angka candidate dihitung "
+              "Python. Bandingkan urutan histori tren dan keselarasan MTF; cari penguatan, pelemahan, atau transisi. "
               "Histori adalah bukti kondisi masa lalu, bukan prediksi. Data yang tidak tersedia atau saling "
               "bertentangan menambah ketidakpastian dan tidak boleh mengalahkan veto Python."),
     "chat": ("Tugas: menjawab pertanyaan pengguna tentang kripto. BUY = pandangan bullish/peluang layak dipantau; "
@@ -366,16 +388,19 @@ def _answer(value, max_len: int = 1500) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()[:max_len]
 
 
-def _parse_forecast(data: dict) -> dict:
-    """Validasi forecast opsional secara longgar: forecast rusak diabaikan, vote tetap dihitung.
+def _parse_forecast(data: dict, require: bool = False) -> dict:
+    """Validasi forecast.
 
-    Forecast hanya rencana untuk evaluasi pembelajaran; ia tidak boleh membuat vote BUY gagal.
+    `require=False` (kompatibilitas mode non-trading): forecast rusak diabaikan.
+    `require=True` (tugas trade): forecast lengkap WAJIB; hilang/rusak = InvalidResponse (gagal-tertutup).
     Bila satu field inti diisi, field inti lain wajib lengkap agar tidak ada rencana setengah jadi.
     Angka numerik dalam bentuk string (mis. "24") diterima agar keluaran model tetap terbaca.
     """
     empty = {k: None for k in FORECAST_KEYS}
     raw = {k: data.get(k) for k in FORECAST_KEYS}
     if all(raw[k] is None for k in FORECAST_KEYS):
+        if require:
+            raise InvalidResponse("forecast wajib diisi untuk tugas trade")
         return empty
     try:
         core = FORECAST_KEYS[:4]
@@ -412,11 +437,13 @@ def _parse_forecast(data: dict) -> dict:
             "forecast_invalidasi_harga": number("forecast_invalidasi_harga"),
             "forecast_alasan": security.sanitize_text(raw.get("forecast_alasan") or "", 200),
         }
-    except (TypeError, ValueError):
+    except (TypeError, ValueError) as exc:
+        if require:
+            raise InvalidResponse(f"forecast tidak valid: {exc}") from None
         return empty
 
 
-def parse_round1(text: str) -> dict:
+def parse_round1(text: str, require_forecast: bool = False) -> dict:
     data = extract_json(strip_scratchpad(text), "vote")
     vote = str(data.get("vote", "")).strip().upper()
     if vote not in VOTES_R1:
@@ -438,10 +465,17 @@ def parse_round1(text: str) -> dict:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise InvalidResponse(f"{key} harus angka positif atau null")
         optional[key] = float(value)
+    forecast = _parse_forecast(data, require=require_forecast)
+    if require_forecast:
+        arah = forecast.get("forecast_arah")
+        if vote == "BUY" and arah != "NAIK":
+            raise InvalidResponse("vote BUY tidak koheren: forecast harus NAIK")
+        if vote == "SELL" and arah != "TURUN":
+            raise InvalidResponse("vote SELL tidak koheren: forecast harus TURUN")
     return {"vote": vote, "confidence": confidence, "position_size_multiplier": size,
             "answer": _answer(data.get("answer")), "key_arguments": _strings(data.get("key_arguments")),
             "risk_considerations": _strings(data.get("risk_considerations")),
-            "risk_flags": _strings(data.get("risk_flags"), 10, 60), **optional, **_parse_forecast(data)}
+            "risk_flags": _strings(data.get("risk_flags"), 10, 60), **optional, **forecast}
 
 
 def parse_round2(text: str) -> dict:
@@ -509,14 +543,122 @@ def _forecast_consistent(item: dict, price: float) -> bool:
         return False
     if target <= 0 or invalid <= 0 or not 1 <= horizon <= FORECAST_MAX_HORIZON_JAM:
         return False
-    if price > 0:
-        if arah == "NAIK" and not (target > price and invalid < price):
-            return False
-        if arah == "TURUN" and not (target < price and invalid > price):
-            return False
-        if arah == "SAMPING" and not (invalid < price < target):
-            return False
+    if not (math.isfinite(price) and price > 0):
+        return False
+    if arah == "NAIK" and not (target > price and invalid < price):
+        return False
+    if arah == "TURUN" and not (target < price and invalid > price):
+        return False
+    if arah == "SAMPING" and not (invalid < price < target):
+        return False
     return True
+
+
+def forecast_consistent(item: dict, price: float) -> bool:
+    """Alias publik: geometri forecast harus konsisten dengan arah dan harga acuan."""
+    return _forecast_consistent(item, price)
+
+
+def _roundtrip_cost(cfg: dict | None) -> float:
+    """Biaya putaran (fraksi) dari config; 0.0 bila tidak tersedia (mis. konfigurasi uji minimal)."""
+    try:
+        from .config import cost_fractions
+        return max(0.0, float(cost_fractions(cast(Any, cfg))["roundtrip"]))
+    except Exception:
+        return 0.0
+
+
+def _forecast_min_edge_multiple(cfg: dict | None) -> float:
+    """Pengali minimum biaya putaran untuk target forecast BUY (hanya memperketat; minimal 1.0)."""
+    raw = None
+    if isinstance(cfg, dict):
+        p = cfg.get("parliament") if isinstance(cfg.get("parliament"), dict) else cfg
+        raw = p.get("forecast_min_edge_multiple")
+    try:
+        value = float(raw) if raw is not None else 1.0
+    except (TypeError, ValueError):
+        value = 1.0
+    if not math.isfinite(value):
+        value = 1.0
+    return max(1.0, min(10.0, value))
+
+
+def forecast_requirement(price: float, cfg: dict | None) -> dict:
+    """Syarat forecast yang dihitung Python: biaya putaran, pengali minimum, dan target minimum layak BUY."""
+    cost = _roundtrip_cost(cfg)
+    multiple = _forecast_min_edge_multiple(cfg)
+    try:
+        price_f = float(price)
+    except (TypeError, ValueError):
+        price_f = 0.0
+    if not math.isfinite(price_f) or price_f <= 0:
+        price_f = 0.0
+    return {
+        "biaya_putaran_pct": round(cost * 100, 3),
+        "forecast_min_edge_multiple": multiple,
+        "min_move_pct": round(cost * multiple * 100, 3),
+        "harga_acuan": price_f,
+        "target_min_layak": round(price_f * (1 + cost * multiple), 4) if price_f > 0 else None,
+    }
+
+
+def _forecast_of(data: dict) -> dict:
+    """Ambil bentuk ternormalisasi (arah/horizon_jam/target_harga/invalidasi_harga) dari data kursi."""
+    return {
+        "arah": str(data.get("forecast_arah") or "").upper(),
+        "horizon_jam": data.get("forecast_horizon_jam"),
+        "target_harga": data.get("forecast_target_harga"),
+        "invalidasi_harga": data.get("forecast_invalidasi_harga"),
+        "alasan": data.get("forecast_alasan") or "",
+    }
+
+
+def forecast_supports_buy(item: dict, price: float, cfg: dict | None) -> tuple[bool, str]:
+    """Forecast layak mendukung BUY: NAIK, konsisten dengan harga, dan target menutup biaya putaran."""
+    if not (math.isfinite(price) and price > 0):
+        return False, "harga acuan kandidat belum tersedia"
+    if not _forecast_consistent(item, price):
+        return False, "arah/level forecast tidak konsisten dengan harga"
+    if str(item.get("arah") or "").upper() != "NAIK":
+        return False, "BUY membutuhkan forecast NAIK"
+    cost = _roundtrip_cost(cfg)
+    multiple = _forecast_min_edge_multiple(cfg)
+    required = cost * multiple
+    try:
+        move = float(item["target_harga"]) / price - 1.0
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False, "target forecast tidak valid"
+    if move + 1e-12 < required:
+        return False, (f"target forecast {move * 100:.2f}% belum menutup biaya putaran "
+                       f"{required * 100:.2f}%")
+    return True, ""
+
+
+def forecast_supports_sell(item: dict, price: float) -> tuple[bool, str]:
+    if not _forecast_consistent(item, price):
+        return False, "arah/level forecast tidak konsisten dengan harga"
+    if str(item.get("arah") or "").upper() != "TURUN":
+        return False, "SELL membutuhkan forecast TURUN"
+    return True, ""
+
+
+def forecast_decision_ok(data: dict, vote: str, price: float, cfg: dict | None) -> tuple[bool, str]:
+    """Koherensi forecast dengan vote kursi. Hanya memperketat; HOLD menerima arah apa pun yang konsisten."""
+    if not data.get("forecast_arah"):
+        return False, "forecast wajib belum diisi"
+    if not (math.isfinite(price) and price > 0):
+        return False, "harga acuan kandidat belum tersedia"
+    item = _forecast_of(data)
+    if not _forecast_consistent(item, price):
+        return False, "level forecast tidak konsisten dengan harga"
+    vote_up = (vote or "").upper()
+    if vote_up == "BUY":
+        return forecast_supports_buy(item, price, cfg)
+    if vote_up == "SELL":
+        return forecast_supports_sell(item, price)
+    if vote_up == "HOLD":
+        return True, ""
+    return False, f"vote tidak dikenal: {vote_up}"
 
 
 def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cfg: dict | None = None) -> dict:
@@ -575,14 +717,22 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
     }
     if base["arah"] not in FORECAST_ARAH:
         base["arah"] = "NAIK"
+    cost = _roundtrip_cost(cfg)
+    multiple = _forecast_min_edge_multiple(cfg)
+    req = forecast_requirement(price, cfg)
+    target_min_layak = req["target_min_layak"]
     per_seat, valid = [], []
+    ok_seats = 0
     for seat, outcome in outcomes:
+        if outcome.status == "ok":
+            ok_seats += 1
         data = outcome.data
-        if outcome.status != "ok" or not isinstance(data, dict) or data.get("forecast_arah") is None:
+        if not isinstance(data, dict) or data.get("forecast_arah") is None:
             continue
         fid = seat.mandates[0].id if seat.mandates else seat.key
         item = {
             "kursi": seat.name, "fraksi": fid, "provider": outcome.used.get("provider", ""),
+            "status": outcome.status, "vote": str(data.get("vote") or "").upper(),
             "arah": str(data.get("forecast_arah") or "").upper(),
             "horizon_jam": data.get("forecast_horizon_jam"),
             "target_harga": data.get("forecast_target_harga"),
@@ -590,8 +740,15 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
             "alasan": data.get("forecast_alasan") or "",
         }
         item["valid"] = _forecast_consistent(item, price)
+        support, why = forecast_supports_buy(item, price, cfg)
+        item["mendukung_buy"] = item["valid"] and support
+        item["alasan_tidak_layak"] = "" if item["mendukung_buy"] else why
+        koheren, alasan_koheren = forecast_decision_ok(data, item["vote"], price, cfg)
+        item["koheren_vote"] = koheren
+        if not koheren:
+            item["alasan_tidak_koheren"] = alasan_koheren
         per_seat.append(item)
-        if item["valid"]:
+        if outcome.status == "ok" and item["valid"] and koheren:
             valid.append(item)
     scanner_item = None
     scanner_raw = cand.get("usulan_scanner_ai")
@@ -605,6 +762,7 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
             "keyakinan": _pick(scanner_raw, "keyakinan", "confidence"),
         }
         scanner_item["valid"] = _forecast_consistent(scanner_item, price)
+        scanner_item["mendukung_buy"], _ = forecast_supports_buy(scanner_item, price, cfg)
     out = {
         "arah": base["arah"], "horizon_jam": base["horizon_jam"],
         "target_harga": base["target_harga"], "invalidasi_harga": base["invalidasi_harga"],
@@ -613,7 +771,38 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
         "alasan": "rencana dasar Python; AI tidak mengisi forecast yang dapat diverifikasi",
         "dasar_python": base, "per_kursi": per_seat,
         "scanner_ai": scanner_item,
+        "biaya_putaran_pct": round(cost * 100, 3),
+        "forecast_min_edge_multiple": multiple,
+        "target_min_layak": target_min_layak,
+        "jumlah_kursi": len(outcomes),
+        "kursi_ok": ok_seats,
+        "forecast_valid": len(valid),
+        "dukungan_buy": sum(1 for item in valid if item["mendukung_buy"]),
     }
+
+    def _gate_fields(current: dict) -> None:
+        edge = None
+        if price > 0:
+            try:
+                edge = round((float(current["target_harga"]) / price - 1 - cost) * 100, 3)
+            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+                edge = None
+        fails = []
+        if current.get("arah") != "NAIK":
+            fails.append("arah forecast bukan NAIK")
+        if price > 0 and target_min_layak is not None and float(current.get("target_harga") or 0) < target_min_layak:
+            fails.append(f"target forecast di bawah target_min_layak {target_min_layak}")
+        if current.get("sumber") != "parlemen":
+            fails.append("forecast harus berasal dari kursi parlemen (AI), bukan fallback Python/scanner")
+        if current.get("forecast_valid", 0) < current.get("jumlah_kursi", 0):
+            fails.append("tidak semua kursi memiliki forecast valid")
+        if current.get("dukungan_buy", 0) < current.get("jumlah_kursi", 0):
+            fails.append("tidak semua kursi memiliki forecast yang mendukung BUY")
+        current["edge_bersih_pct"] = edge
+        current["layak_buy"] = not fails
+        current["alasan_layak"] = "" if not fails else "; ".join(fails)
+
+    _gate_fields(out)
     if valid:
         counts: dict[str, int] = {}
         for item in valid:
@@ -633,6 +822,7 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
             "sumber": "parlemen",
             "alasan": (" | ".join(dict.fromkeys(reasons)) or "gabungan forecast kursi parlemen")[:300],
         })
+        _gate_fields(out)
         return out
     if scanner_item and scanner_item.get("valid"):
         keyakinan = out["keyakinan"]
@@ -649,6 +839,7 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
             "alasan": (str(scanner_item.get("alasan") or "").strip()
                        or "forecast usulan scanner AI (level resmi tetap Python)")[:300],
         })
+    _gate_fields(out)
     return out
 
 
@@ -669,6 +860,14 @@ def candidate_brief(candidate: dict, cfg: dict) -> dict:
         "stop": sig.stop_price, "stop_pct": round(sig.stop_pct * 100, 3), "atr_pct": round(sig.atr_pct * 100, 3),
         "target_2atr": round(price * (1 + reward), 4), "target_pct": round(reward * 100, 3),
         "biaya_putaran_pct": round(cost * 100, 3), "edge_bersih_pct": round((reward - cost) * 100, 3),
+        "syarat_forecast": {
+            "wajib_diisi_setiap_kursi": True,
+            "arah_wajib_untuk_buy": "NAIK",
+            "harga_acuan": price,
+            **forecast_requirement(price, cfg),
+            "invalidasi_wajib_di_bawah_harga_untuk_naik": True,
+            "catatan": "forecast adalah variabel keputusan; level order resmi tetap dihitung Python",
+        },
         "rasio_untung_rugi_kotor": round(reward / risk, 3),
         "rasio_untung_rugi_bersih": round((reward - cost) / (risk + cost), 3),
         "alasan_sinyal": sig.reason, "catatan": "semua angka dihitung Python; jangan dihitung ulang",
@@ -717,6 +916,32 @@ class CryptoParliament:
     @property
     def live(self) -> bool:
         return self.root_cfg.get("mode") == "live"
+
+    def _engine_cfg(self) -> dict:
+        """Gabungkan root config (fees, risk) dengan config parlemen agar validasi forecast punya biaya nyata."""
+        if isinstance(self.root_cfg, dict) and self.root_cfg:
+            merged = dict(self.root_cfg)
+            base = merged.get("parliament") if isinstance(merged.get("parliament"), dict) else {}
+            merged["parliament"] = {**base, **self.cfg}
+            return merged
+        return self.cfg
+
+    @staticmethod
+    def _candidate_price(task_data: dict) -> float:
+        cand = task_data.get("candidate") if isinstance(task_data, dict) else {}
+        if not isinstance(cand, dict):
+            return 0.0
+        for key in ("harga_sekarang", "harga_sinyal", "price"):
+            value = cand.get(key)
+            if isinstance(value, bool) or value is None:
+                continue
+            try:
+                price = float(value)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(price) and price > 0:
+                return price
+        return 0.0
 
     def min_quorum(self) -> int:
         return int(self.cfg.get("min_quorum_live", 3) if self.live else self.cfg.get("min_quorum", 3))
@@ -818,11 +1043,30 @@ class CryptoParliament:
             schema = REVIEW_SCHEMA
         elif task.kind == "trade" and round_no == 1:
             schema = schema + "\n" + TRADE_R1_EXTRA
-        return "\n\n".join([KONSTITUSI, PARLIAMENT_RULES, HUMAN_TRADING_WISDOM, f"{seat.name} -- {seat.title}\nMANDAT:\n{mandates}",
-                            TASK_SEMANTICS[task.kind], schema])
+        elif task.kind == "trade" and round_no == 2:
+            schema = schema + "\n" + TRADE_R2_EXTRA
+        parts = [KONSTITUSI, PARLIAMENT_RULES, HUMAN_TRADING_WISDOM,
+                 f"{seat.name} -- {seat.title}\nMANDAT:\n{mandates}", TASK_SEMANTICS[task.kind]]
+        if task.kind == "trade":
+            parts.append(FORECAST_SKILL)
+        parts.append(schema)
+        return "\n\n".join(parts)
 
     def _user(self, seat: Seat, task: Task, round_no: int, peers: list | None = None) -> str:
-        view = security.sanitize_untrusted(self._view(seat, task.data), max_len=400)
+        view = dict(self._view(seat, task.data))
+        if task.kind == "trade":
+            # Semua kursi (termasuk makro yang tidak melihat angka kandidat lain) perlu acuan harga
+            # agar forecast-nya dihitung dari data, bukan dikarang.
+            price = self._candidate_price(task.data)
+            req = forecast_requirement(price, self._engine_cfg())
+            view["syarat_forecast"] = {
+                "wajib_diisi_setiap_kursi": True,
+                "arah_wajib_untuk_buy": "NAIK",
+                **req,
+                "invalidasi_wajib_di_bawah_harga_untuk_naik": True,
+                "catatan": "forecast adalah variabel keputusan; level order resmi tetap dihitung Python",
+            }
+        view = security.sanitize_untrusted(view, max_len=400)
         payload = {"data": view, "past_mistakes": [security.sanitize_text(m, 240) for m in self.past_mistakes[:5]]}
         if task.kind == "chat":
             payload["pertanyaan_pengguna"] = security.sanitize_text(task.question, 1500)
@@ -900,7 +1144,9 @@ class CryptoParliament:
                 break
             todo = [s for s in plan.seats if s.signature not in cache]
             for seat, outcome in self._parallel(todo, lambda s: self._run_seat(
-                    s, self._system(s, 1, task), self._user(s, task, 1), parse_round1, plan.ignore_soft)):
+                    s, self._system(s, 1, task), self._user(s, task, 1),
+                    (lambda text: parse_round1(text, require_forecast=(task.kind == "trade"))),
+                    plan.ignore_soft)):
                 session_failed.update(outcome.failed_providers)
                 if outcome.status != "inactive":
                     cache[seat.signature] = outcome
@@ -912,13 +1158,28 @@ class CryptoParliament:
         if plan is None or not plan.seats or not all(s.signature in cache for s in plan.seats):
             self._finish_empty(result, self.plan(exclude=session_failed))
             if task.kind == "trade":
-                result.forecast = _build_trade_forecast(task.data, [], result.confidence, self.cfg)
+                result.forecast = _build_trade_forecast(task.data, [], result.confidence, self._engine_cfg())
             result.elapsed = round(time.monotonic() - started, 1)
             self.last_result = result
             return result
 
         outcomes = [(s, cache[s.signature]) for s in plan.seats]
+        engine_cfg = self._engine_cfg()
+        price = self._candidate_price(task.data) if task.kind == "trade" else 0.0
+        forecast_failures = []
+        if task.kind == "trade":
+            for seat, outcome in outcomes:
+                if outcome.status != "ok":
+                    continue
+                ok_fc, why_fc = forecast_decision_ok(
+                    outcome.data or {}, (outcome.data or {}).get("vote", "HOLD"), price, engine_cfg)
+                if not ok_fc:
+                    outcome.status = "invalid"
+                    outcome.reason = f"forecast tidak koheren: {why_fc}"
+                    forecast_failures.append(f"{seat.name}: {why_fc}")
         notes.extend(f"{f}; mandatnya dialihkan dan rencana sidang disusun ulang." for f in fallen)
+        for failure in forecast_failures:
+            notes.append(f"Forecast tidak sah -> suara kursi dihitung HOLD (fail-closed): {failure}")
         result.majelis_ganda = plan.majelis
         result.inactive = [{"faction": i["faction"].name, "reasons": i["reasons"], "heir": i["heir"]} for i in plan.inactive]
         result.takeovers = [f"{s.name} menanggung mandat {', '.join(m.name for m in s.inherited)}"
@@ -977,30 +1238,51 @@ class CryptoParliament:
         if stage == "round2":
             result.rounds = 2
             ok_seats = [(s, o) for s, o in outcomes if o.status == "ok"]
-            peers = [{"kursi": s.name, "peran": s.title, "mandat_rangkap": [m.name for m in s.inherited],
-                      "vote": o.data["vote"], "confidence": o.data["confidence"],
-                      "position_size_multiplier": o.data["position_size_multiplier"],
-                      "key_arguments": o.data["key_arguments"], "risk_considerations": o.data["risk_considerations"],
-                      "risk_flags": o.data["risk_flags"]} for s, o in ok_seats]   # scratchpad sudah dipangkas
+            peers = []
+            for s, o in ok_seats:
+                peer = {"kursi": s.name, "peran": s.title, "mandat_rangkap": [m.name for m in s.inherited],
+                        "vote": o.data["vote"], "confidence": o.data["confidence"],
+                        "position_size_multiplier": o.data["position_size_multiplier"],
+                        "key_arguments": o.data["key_arguments"], "risk_considerations": o.data["risk_considerations"],
+                        "risk_flags": o.data["risk_flags"]}   # scratchpad sudah dipangkas
+                if task.kind == "trade":
+                    fc_view = _forecast_of(o.data)
+                    fc_ok, fc_why = forecast_supports_buy(fc_view, price, engine_cfg)
+                    peer["forecast"] = fc_view
+                    peer["forecast_layak_buy"] = bool(o.data.get("forecast_arah") and fc_ok)
+                    if not peer["forecast_layak_buy"]:
+                        peer["alasan_forecast_tidak_layak"] = fc_why
+                peers.append(peer)
             for seat, outcome in self._parallel([s for s, _ in ok_seats], lambda s: self._run_seat(
                     s, self._system(s, 2, task), self._user(s, task, 2, peers), parse_round2, plan.ignore_soft)):
                 r2[seat.key] = outcome
                 reports[seat.key]["r2"] = self._r2_view(outcome)
             lost = [s for s, _ in ok_seats if r2[s.key].status == "inactive"]
             bad = [s for s, _ in ok_seats if r2[s.key].status == "invalid"]
-            vetoes = []
+            r1_by_key = {s.key: o for s, o in ok_seats}
+            vetoes, ineligible = [], []
             for s, _ in ok_seats:
                 o = r2[s.key]
                 if o.status == "ok" and o.data is not None and o.data.get("vote") == "VETO":
                     vetoes.append(s)
+                elif o.status == "ok" and o.data is not None and o.data.get("vote") == "APPROVE" \
+                        and task.kind == "trade":
+                    r1_data = r1_by_key[s.key].data or {}
+                    fc_item = _forecast_of(r1_data)
+                    support, support_why = forecast_supports_buy(fc_item, price, engine_cfg)
+                    if not (r1_data.get("forecast_arah") and support):
+                        ineligible.append((s, support_why or "forecast Babak 1 tidak mendukung BUY"))
             if lost:
                 decision, why = "HOLD", "kuorum berubah di tengah Babak 2 (" + ", ".join(s.name for s in lost) + " gugur): fail-closed"
             elif bad:
                 decision, why = "HOLD", "respons Babak 2 tidak valid dari " + ", ".join(s.name for s in bad) + " dihitung VETO"
+            elif ineligible:
+                decision, why = "HOLD", "APPROVE tidak sah karena forecast Babak 1 tidak mendukung BUY: " + "; ".join(
+                    f"{s.name} ({reason})" for s, reason in ineligible)
             elif vetoes:
                 decision, why = "HOLD", "VETO dari " + ", ".join(s.name for s in vetoes)
             else:
-                decision, why = "BUY", "semua anggota aktif APPROVE di Babak 2"
+                decision, why = "BUY", "semua anggota aktif APPROVE di Babak 2 dengan forecast layak"
         size = 0.0
         if decision == "BUY":
             if r2:
@@ -1017,7 +1299,7 @@ class CryptoParliament:
         result.position_size_factor = round(max(0.0, min(1.0, size)), 3)
         result.confidence = round(sum(o.data["confidence"] for o in ok_outcomes) / max(1, len(ok_outcomes)), 3)
         if task.kind == "trade":
-            result.forecast = _build_trade_forecast(task.data, outcomes, result.confidence, self.cfg)
+            result.forecast = _build_trade_forecast(task.data, outcomes, result.confidence, engine_cfg)
         result.seats = [reports[s.key] for s, _ in outcomes]
         result.quorum = [{"seat": s.name, "title": s.title, "virtual": s.virtual,
                           **{k: o.used.get(k, "") for k in ("provider", "model", "vendor", "route")},
@@ -1045,15 +1327,21 @@ class CryptoParliament:
             self._block(result, "Majelis Ganda (kursi virtual, 1 provider) tidak boleh memutus entri trading")
         elif result.real_seats < need:
             self._block(result, f"kuorum nyata {result.real_seats} < minimum {need} ({'live' if self.live else 'paper'})")
-        elif result.monoculture:
-            if (self.live and self.cfg.get("require_vendor_diversity", True)) \
-                    or self.cfg.get("monoculture_policy", "reduce") == "hold":
-                self._block(result, "monokultur vendor: seluruh kursi memakai vendor yang sama")
-            else:
-                cap = float(self.cfg.get("monoculture_size_cap", 0.5))
-                result.position_size_factor = round(min(result.position_size_factor, cap), 3)
-                result.flags = sorted(set(result.flags) | {"monokultur_vendor"})
-                result.notes.append(f"Ukuran posisi dibatasi {cap:g} karena monokultur vendor.")
+        else:
+            if result.monoculture:
+                if (self.live and self.cfg.get("require_vendor_diversity", True)) \
+                        or self.cfg.get("monoculture_policy", "reduce") == "hold":
+                    self._block(result, "monokultur vendor: seluruh kursi memakai vendor yang sama")
+                else:
+                    cap = float(self.cfg.get("monoculture_size_cap", 0.5))
+                    result.position_size_factor = round(min(result.position_size_factor, cap), 3)
+                    result.flags = sorted(set(result.flags) | {"monokultur_vendor"})
+                    result.notes.append(f"Ukuran posisi dibatasi {cap:g} karena monokultur vendor.")
+            if result.decision == "BUY":
+                fc = result.forecast if isinstance(result.forecast, dict) else {}
+                if not fc.get("layak_buy"):
+                    self._block(result, "gerbang forecast parlemen belum layak BUY: "
+                                + (str(fc.get("alasan_layak") or "forecast kursi tidak valid/mendukung BUY")))
 
     @staticmethod
     def _block(result: SessionResult, reason: str) -> None:
@@ -1320,9 +1608,12 @@ def format_session(result: SessionResult, title: str = "Sidang Parlemen AI") -> 
     if isinstance(fc, dict) and fc.get("arah"):
         def _px(value):
             return f"{float(value):,.4f}" if isinstance(value, (int, float)) and not isinstance(value, bool) else "-"
+        layak = ""
+        if "layak_buy" in fc:
+            layak = " \u00B7 layak BUY: " + ("ya" if fc.get("layak_buy") else "tidak")
         lines.append(f"Rencana awal: {fc.get('arah')} \u00B7 horizon {fc.get('horizon_jam')} jam \u00B7 "
                      f"target {_px(fc.get('target_harga'))} \u00B7 invalidasi {_px(fc.get('invalidasi_harga'))} "
-                     f"({fc.get('sumber', '-')}; evaluasi pakai imbalan R)")
+                     f"({fc.get('sumber', '-')}{layak}; evaluasi pakai imbalan R)")
     for note in result.notes:
         lines.append(f"\u2022 {_short(note, 240)}")
     if result.answer:
@@ -1335,6 +1626,12 @@ def format_session(result: SessionResult, title: str = "Sidang Parlemen AI") -> 
             vote = s["vote"] + (f" \u2192 {r2['vote']}" if r2.get("vote") else "")
             tag = f" (+{', '.join(s['inherited'])})" if s.get("inherited") else ""
             lines.append(f"- **{s['seat']}**{tag}: {vote}, yakin {s['confidence']:g}")
+            if s.get("forecast_arah"):
+                def _fc_px(value):
+                    return f"{float(value):,.4f}" if isinstance(value, (int, float)) and not isinstance(value, bool) else "-"
+                lines.append(f"  Forecast: {s['forecast_arah']} \u00B7 horizon {s.get('forecast_horizon_jam')} jam \u00B7 "
+                             f"target {_fc_px(s.get('forecast_target_harga'))} \u00B7 "
+                             f"invalidasi {_fc_px(s.get('forecast_invalidasi_harga'))}")
             args = (r2.get("key_arguments") or s["key_arguments"])[:2]
             risks = (r2.get("risk_considerations") or s["risk_considerations"])[:2]
             if args:
@@ -1345,6 +1642,6 @@ def format_session(result: SessionResult, title: str = "Sidang Parlemen AI") -> 
                 lines.append("  Amandemen: " + _short(r2["amendment"], 150))
     for s in result.seats:
         if s.get("status") == "invalid":
-            lines.append(f"- {s['seat']}: respons tidak valid, dihitung HOLD/VETO ({_short(s.get('reason', ''), 120)})")
+            lines.append(f"- {s['seat']}: respons/forecast tidak valid, dihitung HOLD/VETO ({_short(s.get('reason', ''), 120)})")
     lines += ["", "_Informasi analisis, bukan perintah order maupun nasihat keuangan._"]
     return security.redact_keys("\n".join(lines))

@@ -202,6 +202,7 @@ def validate_config(cfg: dict, env: str | None = None, *, strict_keys: bool = Fa
     _number(errors, cfg, "parliament.min_quorum_live", 1, 6)
     _number(errors, cfg, "parliament.shadow_daily_sessions", 0, 1000)
     _number(errors, cfg, "parliament.chat_sessions_per_hour", 1, 1000)
+    _number(errors, cfg, "parliament.forecast_min_edge_multiple", 1.0, 10.0, required=False)
     _boolean(errors, cfg, "parliament.require_vendor_diversity")
     _boolean(errors, cfg, "parliament.allow_virtual_seats_for_trading")
     if _value(cfg, "parliament.monoculture_policy") not in {"hold", "size_cap", "allow"}:

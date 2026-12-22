@@ -323,7 +323,7 @@ bergerak atau gagal.
 6. Keempat provider aktif (Claude, Gemini, Kimi, DeepSeek; Nemotron cadangan) wajib mengizinkan entry. Kegagalan semua route auditor DeepSeek atau perbedaan keputusan membuat panel veto; hasil model bukan prediksi pasti.
 7. `ai.max_candidates` membatasi rekomendasi panel menjadi satu atau dua pair per candle. Batas posisi simultan konservatif saat ini `3` atas persetujuan pemilik; risiko per trade, eksposur, korelasi, batas harian, dan HALT tetap membatasi order. Validasi hasil di paper dan jangan anggap jumlah posisi ini sebagai bukti siap live.
 8. `ai.propose` (dual-signal) mengizinkan AI **menunjuk** pair tambahan dari candle baru yang angkanya dihitung Python. Entry/stop/target, RR bersih, bukti metode 3/5, anomali, parlemen, kedalaman, dan RiskManager tetap di Python; usulan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai saat `parliament.role: lead`. Matikan dengan `ai.propose.enabled: false` bila ingin aturan tetap saja.
-9. Parlemen (Babak 1) dan scanner AI boleh mengisi **rencana awal/forecast opsional** per kandidat: arah, horizon 1-168 jam, target, dan invalidasi. Forecast ini hanya dicatat untuk evaluasi pembelajaran (akurasi arah + imbalan R setelah biaya) dan **tidak** mengubah stop, target, ukuran, atau order resmi dari Python; forecast rusak/yatim, angka non-hingga/boolean, atau level yang tidak konsisten dengan harga (termasuk SAMPING yang harus memenuhi `invalidasi < harga < target`) diabaikan tanpa memveto entri. Forecast gabungan memakai arah mayoritas dan median hanya dari kursi/provider yang sepakat dengan arah itu. Evaluasi memakai harga keluar dan lama posisi terhadap horizon (bukan high/low intra-trade), dan untuk veto tanpa forecast parlemen/AI dipakai rencana dasar Python sebagai pembanding. Ringkasan akurasi, R, target/invalidasi, horizon, rincian per sumber, dan peringatan sampel `< 30` tampil di `report`, `status`, dan heartbeat harian; forecast yang meleset ikut menjadi pelajaran di `past_mistakes`. Belum ada bukti akurasi prediksi sebelum terkumpul data paper.
+9. **Forecast wajib sebagai variabel keputusan (khusus tugas `trade`).** Setiap kursi/faksi/model di Babak 1 wajib mengisi forecast lengkap: arah (`NAIK`/`TURUN`/`SAMPING`), horizon 1-168 jam, target, invalidasi, dan alasan singkat. Vote harus koheren: `BUY` hanya sah dengan forecast `NAIK`, target di atas harga, invalidasi di bawah harga, dan target minimal `target_min_layak = harga x (1 + biaya_putaran x forecast_min_edge_multiple)`; `SELL` wajib forecast `TURUN`; `HOLD` boleh dengan arah apa pun yang levelnya konsisten dengan harga. Forecast hilang/rusak/tidak koheren membuat suara kursi **tidak sah dan dihitung HOLD** (gagal-tertutup). Di Babak 2, `APPROVE` hanya sah bila forecast Babak 1 kursi itu mendukung `BUY`; bila tidak, sidang `HOLD`. Usulan scanner AI (`ai.propose`) juga wajib menyertakan forecast tervalidasi untuk setiap pair terpilih; pair tanpa forecast atau yang targetnya belum menutup biaya putaran/arahnya bukan `NAIK` dibuang. Di runner ada gerbang akhir: opini parlemen yang mengizinkan `BUY` tanpa `layak_buy: true` ditolak. Forecast **tidak** mengubah stop, target, ukuran, atau order resmi yang dihitung Python; ia hanya dapat memblokir/memperkecil (tidak pernah menambah atau memperbesar). Gabungan forecast parlemen memakai arah mayoritas dan median hanya dari kursi yang sepakat dengan arah itu; sumber `layak_buy` mensyaratkan semua kursi aktif punya forecast valid yang mendukung `BUY`. `parliament.forecast_min_edge_multiple` (default `1.0`, dibatasi 1.0-10.0) hanya memperketat target minimum; nilainya belum dikalibrasi. Evaluasi pembelajaran tetap memakai harga keluar dan lama posisi terhadap horizon (bukan high/low intra-trade), dan untuk veto tanpa forecast parlemen/AI dipakai rencana dasar Python sebagai pembanding. Ringkasan akurasi, R, target/invalidasi, horizon, rincian per sumber, dan peringatan sampel `< 30` tampil di `report`, `status`, dan heartbeat harian; forecast yang meleset ikut menjadi pelajaran di `past_mistakes`. Forecast belum terbukti sebagai sinyal/profit; ia dipakai sebagai gerbang abstain dan alat audit, bukan alasan menaikkan ukuran posisi. Belum ada bukti akurasi prediksi sebelum terkumpul data paper dari provider nyata.
 
 ## Catatan model reasoning (penyebab umum jawaban kosong/error)
 Provider yang memakai *reasoning* menghitung token reasoning dalam batas output, sehingga batas kecil
@@ -386,7 +386,7 @@ Panel AI berjalan di thread terpisah pada mode nyata: **stop dan batas rugi tida
 | Manajer posisi (parsial, impas, trailing, time stop), jurnal, pembusukan strategi | Terpasang dan teruji |
 | Parlemen: `lead` (default paper), `shadow`, dan `off` (usulan, niat ber-TTL, tinjauan posisi) | Terpasang; teruji dengan klien AI tiruan, belum ke provider nyata |
 | Usulan kandidat independen AI (`ai.propose`): AI menunjuk pair, rencana & pagar dihitung Python | Terpasang; hanya mengisi slot kosong saat `role: lead`; provider nyata belum diuji |
-| Rencana awal (forecast) Parlemen/scanner AI + evaluasi R + laporan forecast | Terpasang dan teruji dengan klien AI tiruan; tidak mengubah order/stop/target; akurasi nyata belum terbukti |
+| Rencana awal (forecast) wajib per kursi Parlemen/scanner AI + gerbang `layak_buy` + evaluasi R + laporan forecast | Terpasang dan teruji dengan klien AI tiruan; hilang/tidak koheren = HOLD (gagal-tertutup); tidak mengubah order/stop/target resmi; akurasi/profit nyata belum terbukti |
 | Bot bayangan A/B, `report`, `check-live`, `calibrate`, `stress`, `ruin`, `check-modal` | Terpasang dan teruji |
 | Kill switch (`data/KILL`), heartbeat + `watchdog`, skrip PowerShell | Terpasang dan teruji |
 | Observability: log JSON + correlation ID + metrik health/risiko/AI/data | Terpasang dan teruji; metrik lokal, belum ada backend monitoring terpusat |
@@ -469,8 +469,10 @@ slippage order Rp50–200 ribu di pair teratas ~0%; rate limit resmi 180 permint
 
 ### Menilai kegunaan forecast (use case 2026-12-22)
 
-Forecast sengaja **bukan sinyal entry**. Untuk menguji apakah strukturnya (arah, target, invalidasi, horizon)
-berguna, jalankan replay historis dengan aturan deterministik dan biaya penuh dari `fees:`:
+Forecast **bukan sinyal entry yang menambah ukuran**. Di kode, forecast kini wajib bagi tiap kursi/model dan
+dipakai sebagai variabel keputusan yang hanya dapat memblokir/memperkecil (gerbang `layak_buy`), bukan menambah entri.
+Untuk menguji apakah strukturnya (arah, target, invalidasi, horizon) berguna, jalankan replay historis dengan aturan
+deterministik dan biaya penuh dari `fees:`:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\uji_forecast.py            # 12 pair IDR, 2.881 candle 1 jam/pair
@@ -485,10 +487,10 @@ Hasil apa adanya pada 12 pair IDR (15 Agu–13 Des 2026, biaya roundtrip 1,05%):
 
 Kesimpulan: forecast **belum terbukti berguna sebagai penentu arah/entry**. Edge arah hanya beberapa poin
 persentase dan tidak menutup biaya roundtrip 1,05% (2,26× ATR median BTC/IDR; 1,23× ATR median 12 pair).
-Forecast tetap berguna sebagai **alat audit dan pembelajaran** — mencatat hipotesis, menilai arah/target/horizon,
-dan menjadi alasan abstain — bukan sebagai sinyal beli. Jangan menaikkan ukuran posisi atau melonggarkan pagar
-karena forecast. Replay ini memakai aturan deterministik, bukan model AI; akurasi provider nyata tetap belum
-terbukti sampai ada ≥ 30 forecast nyata yang dinilai.
+Karena itu forecast hanya dipakai sebagai **gerbang abstain (fail-closed) dan alat audit/pembelajaran** — mencatat
+hipotesis, menilai arah/target/horizon, dan menolak entri yang forecast-nya tidak koheren dengan biaya — bukan sebagai
+sinyal beli. Jangan menaikkan ukuran posisi atau melonggarkan pagar karena forecast. Replay ini memakai aturan
+deterministik, bukan model AI; akurasi provider nyata tetap belum terbukti sampai ada ≥ 30 forecast nyata yang dinilai.
 
 **Masih berstatus placeholder / belum terverifikasi:** `min_sample_trades`, `min_sample_risk_idr`, `corr_threshold`,
 `depth_multiple`, `time_stop_bars`, `event_blackout_hours`, tarif pajak penjualan, serta parameter strategi. Backtest

@@ -3,6 +3,8 @@
 Usulan AI hanya menunjuk pair. Rencana entry/stop/target, RR bersih, bukti metode, anomali,
 parlemen, dan RiskManager tetap dihitung/diperiksa Python.
 """
+import json
+
 import pandas as pd
 import pytest
 
@@ -23,7 +25,13 @@ class Prov:
         self.name, self.pairs, self.confidence, self.reason = name, pairs, confidence, reason
 
     def propose_candidates(self, ctx, maximum):
-        return CandidateRecommendation(self.pairs[:maximum], {}, self.confidence, self.reason, [])
+        rows = {str(r.get("pair")): r for r in (ctx.get("ai_scan_universe") or [])}
+        forecasts = {}
+        for pair in self.pairs[:maximum]:
+            price = float((rows.get(pair) or {}).get("harga") or 100.0)
+            forecasts[pair] = {"arah": "NAIK", "horizon_jam": 24, "target_harga": price * 1.06,
+                               "invalidasi_harga": price * 0.97, "alasan": "uji"}
+        return CandidateRecommendation(self.pairs[:maximum], {}, self.confidence, self.reason, [], forecasts)
 
 
 class Notif:
@@ -58,6 +66,7 @@ class Mkt:
 def analyst_with(c, providers):
     analyst = object.__new__(Analyst)
     analyst.cfg, analyst.providers, analyst.parliament = c["ai"], providers, None
+    analyst.root_cfg = c
     return analyst
 
 
@@ -77,17 +86,34 @@ def bot_for(c, df, price):
 
 
 def proposal(pair="BTC/IDR", df=None, price=0.0, votes=2):
+    if price <= 0 and df is not None and len(df):
+        price = float(df["close"].iloc[-1])
+    ai_forecast = {
+        "arah": "NAIK", "horizon_jam": 24,
+        "target_harga": price * 1.06 if price > 0 else 106.0,
+        "invalidasi_harga": price * 0.97 if price > 0 else 97.0,
+        "alasan": "uji", "sumber": "scanner_ai",
+    }
     return {"pair": pair, "df": df, "price": price, "ai_votes": votes,
-            "ai_confidence": 0.7, "ai_reasons": ["tren naik"]}
+            "ai_confidence": 0.7, "ai_reasons": ["tren naik"], "ai_forecast": ai_forecast}
 
 
 # ---------------------------------------------------------------- validasi keluaran & kuorum
 def test_parse_proposals_rejects_pair_outside_universe_and_extra_picks():
     assert parse_proposals('{"pilihan":["BTC/IDR"],"keyakinan":0.5}', ["ETH/IDR"], 2).pairs == []
-    ok = parse_proposals('{"pilihan":["ETH/IDR"],"keyakinan":0.5}', ["ETH/IDR"], 2)
+    ok = parse_proposals(json.dumps({
+        "pilihan": ["ETH/IDR"], "keyakinan": 0.5,
+        "forecast": {"ETH/IDR": {"arah": "NAIK", "horizon_jam": 24, "target_harga": 105.0,
+                                 "invalidasi_harga": 95.0}},
+    }), ["ETH/IDR"], 2)
     assert ok.pairs == ["ETH/IDR"] and ok.confidence == 0.5
-    too_many = parse_proposals('{"pilihan":["ETH/IDR","BTC/IDR"],"keyakinan":0.5}',
-                               ["ETH/IDR", "BTC/IDR"], 1)
+    too_many = parse_proposals(json.dumps({
+        "pilihan": ["ETH/IDR", "BTC/IDR"], "keyakinan": 0.5,
+        "forecast": {
+            "ETH/IDR": {"arah": "NAIK", "horizon_jam": 24, "target_harga": 105.0, "invalidasi_harga": 95.0},
+            "BTC/IDR": {"arah": "NAIK", "horizon_jam": 24, "target_harga": 105.0, "invalidasi_harga": 95.0},
+        },
+    }), ["ETH/IDR", "BTC/IDR"], 1)
     assert too_many.pairs == []
 
 
@@ -139,6 +165,27 @@ def test_ai_proposal_becomes_python_trade_plan_with_rr_and_method_support():
     assert cand["metrics"]["rr_bersih"] >= c["risk"]["min_rr_entry"]
     assert cand["metrics"]["dukungan_metode"] >= c["analysis"]["min_method_support"]
     assert cand["sample_ok"] is False and cand["stats"] is None
+
+
+def test_ai_proposal_rejected_when_forecast_missing_or_not_layak_buy():
+    c = cfg()
+    c["analysis"]["enabled"] = True
+    df = synth(420, seed=3, drift=0.0015, vol=0.01, hours=4)
+    price = float(df["close"].iloc[-1])
+    for bad in (
+        {k: v for k, v in proposal(df=df, price=price).items() if k != "ai_forecast"},
+        {**proposal(df=df, price=price), "ai_forecast": {
+            "arah": "NAIK", "horizon_jam": 24, "target_harga": price * 1.002,
+            "invalidasi_harga": price * 0.97, "alasan": "tipis", "sumber": "scanner_ai"}},
+        {**proposal(df=df, price=price), "ai_forecast": {
+            "arah": "TURUN", "horizon_jam": 24, "target_harga": price * 0.9,
+            "invalidasi_harga": price * 1.05, "alasan": "bearish", "sumber": "scanner_ai"}},
+    ):
+        bot = bot_for(c, df, price)
+        assert bot._ai_proposal_candidate(bad, {"BTC/IDR": {"main": df}}, {"BTC/IDR": price},
+                                          {"BTC/IDR": 5.0}, {"BTC/IDR": 90.0},
+                                          "BTC/IDR", True, "btc_uptrend") is None
+        assert any("forecast tidak layak BUY" in message for message in bot.notify.msgs)
 
 
 def test_ai_proposal_rejected_when_rr_or_method_evidence_fails():

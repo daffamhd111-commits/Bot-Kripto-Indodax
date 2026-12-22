@@ -83,12 +83,16 @@ def test_independent_propose_counts_only_configured_providers():
             return self._configured
 
         def propose_candidates(self, ctx, maximum):
-            return CandidateRecommendation(self.pairs[:maximum], {}, 0.7, "ok", [])
+            return CandidateRecommendation(
+                self.pairs[:maximum], {}, 0.7, "ok", [],
+                {"ETH/IDR": {"arah": "NAIK", "horizon_jam": 24, "target_harga": 1600.0,
+                             "invalidasi_harga": 1450.0, "alasan": "uji"}})
 
     c = cfg()
     df = _make_df()
     analyst = object.__new__(Analyst)
     analyst.cfg = c["ai"]
+    analyst.root_cfg = c
     analyst.parliament = None
     analyst.providers = [
         Prov("claude", ["ETH/IDR"], configured=True),
@@ -117,6 +121,9 @@ def test_parliament_records_candidate_brief_fields_and_does_not_loosen_size():
                 text = (
                     "<critical_scratchpad>ok</critical_scratchpad>"
                     f'{{"vote":"BUY","confidence":0.8,"position_size_multiplier":{self.r1_size},'
+                    '"forecast_arah":"NAIK","forecast_horizon_jam":24,'
+                    '"forecast_target_harga":1100000000.0,"forecast_invalidasi_harga":960000000.0,'
+                    '"forecast_alasan":"momentum",'
                     '"answer":"ya","key_arguments":[],"risk_considerations":[],"risk_flags":[]}'
                 )
             else:

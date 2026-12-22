@@ -232,6 +232,9 @@ parliament:                      # Parlemen AI dinamis: kuorum dinamis + pengamb
   round_timeout_seconds: 150
   chat_sessions_per_hour: 40     # pembatas biaya sidang dari chat
   audit_horizon_hours: 48        # veto dinilai setelah horizon ini (apakah veto benar?)
+  # Target forecast BUY wajib >= harga x (1 + biaya_putaran x pengali ini). Hanya memperketat (1.0..10.0);
+  # forecast AI yang targetnya belum menutup biaya putaran tidak sah dan suara kursi dihitung HOLD.
+  forecast_min_edge_multiple: 1.0
   general_chat_order: [gemini, deepseek, kimi, nemotron, claude]   # chat non-kripto: AI aktif pertama; claude backup
   provider_concurrency: {kimi: 1}                        # tier Kimi rendah: 1 permintaan sekaligus
   factions:                      # chain = urutan provider; fraksi nonaktif hanya bila SELURUH rantainya gagal

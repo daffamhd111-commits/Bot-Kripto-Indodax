@@ -806,7 +806,8 @@ class Bot:
                     self.store.log(cand["pair"], "ai_proposal", {
                         "alasan": proposal.get("ai_reasons", [])[:3], "suara": proposal.get("ai_votes", 0),
                         "rr_bersih": cand["metrics"].get("rr_bersih"),
-                        "dukungan_metode": cand["metrics"].get("dukungan_metode")})
+                        "dukungan_metode": cand["metrics"].get("dukungan_metode"),
+                        "forecast": proposal.get("ai_forecast")})
             observability.record_ai(proposals=len(ai_proposals), selected=len(proposal_cands))
 
         if not scan.candidates and not proposal_cands:
@@ -1275,6 +1276,12 @@ class Bot:
         price = float(prices.get(pair) or proposal.get("price") or 0.0)
         if feat is None or price <= 0:
             return None
+        from .parliament_engine import forecast_supports_buy
+        forecast = proposal.get("ai_forecast")
+        fc_ok, fc_why = forecast_supports_buy(forecast if isinstance(forecast, dict) else {}, price, self.cfg)
+        if not fc_ok:
+            self.notify.send(f"TOLAK usulan AI {pair}: forecast tidak layak BUY ({fc_why})")
+            return None
         if pair in {p.pair for p in self.store.positions()} or pair in self._intents:
             return None
         if pair != btc and not btc_ok:
@@ -1522,6 +1529,23 @@ class Bot:
         except Exception as exc:
             print(f"[bot] audit parlemen gagal: {type(exc).__name__}")
 
+    @staticmethod
+    def _parliament_forecast_gate(verdict) -> tuple[bool, str]:
+        """Gerbang akhir: keputusan parlemen yang mengizinkan BUY wajib punya forecast layak BUY.
+
+        Verdict tanpa opini parlemen (mis. mode aturan tetap / AI nonaktif) tidak disentuh agar jalur
+        legacy tetap berjalan. Bila opini parlemen ADA, forecast hilang/tidak layak = gagal-tertutup.
+        """
+        opinions = getattr(verdict, "opinions", None)
+        session = opinions.get("parliament") if isinstance(opinions, dict) else None
+        if not isinstance(session, dict):
+            return True, ""
+        forecast = session.get("forecast")
+        if isinstance(forecast, dict) and forecast.get("layak_buy") is True:
+            return True, ""
+        reason = str(forecast.get("alasan_layak") or "") if isinstance(forecast, dict) else ""
+        return False, reason or "forecast parlemen tidak tersedia atau belum layak BUY"
+
     def maybe_enter(self, pair, df, last_price, now, day, sig=None, ctx=None, verdict=None, cand=None):
         sig = sig or signals.evaluate(df, self.cfg, False)
         # Pemanggil lama masih mencatat sinyal di sini; jalur pemeringkatan
@@ -1533,6 +1557,12 @@ class Bot:
         ctx = ctx if ctx is not None else self.ctx_fn()
         verdict = verdict if verdict is not None else self.analyst.review(pair, sig, ctx)
         self.store.log(pair, "ai", asdict(verdict))
+        if verdict.allow:
+            fc_ok, fc_why = self._parliament_forecast_gate(verdict)
+            if not fc_ok:
+                self.store.log(pair, "forecast_gate", {"allowed": False, "reason": fc_why})
+                self.notify.send(f"VETO {pair}: gerbang forecast parlemen: {fc_why}")
+                return
         if not verdict.allow:
             self.notify.send(f"VETO {pair}: {verdict.reason}")
             return

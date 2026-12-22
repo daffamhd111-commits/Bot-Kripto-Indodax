@@ -11,7 +11,7 @@ import pytest
 from botkripto import cli_tools, parliament_audit
 from botkripto.ai import (Analyst, CandidateRecommendation, Verdict, _merge_forecasts, parse_proposals)
 from botkripto.parliament_engine import (
-    CryptoParliament, Task, format_session, parse_round1,
+    CryptoParliament, InvalidResponse, Task, format_session, parse_round1,
 )
 from botkripto.runner import Bot
 from botkripto.signals import Signal
@@ -40,8 +40,9 @@ def _r2_text(vote: str = "APPROVE") -> str:
 
 
 class _FakeProv:
-    def __init__(self, name: str, vendor: str, forecast: dict | None = None):
-        self.name, self.vendor, self.forecast, self.calls = name, vendor, forecast, 0
+    def __init__(self, name: str, vendor: str, forecast: dict | None = None, vote: str = "BUY"):
+        self.name, self.vendor, self.forecast, self.vote = name, vendor, forecast, vote
+        self.calls = 0
 
     def chat_configured(self) -> bool:
         return True
@@ -49,18 +50,28 @@ class _FakeProv:
     def complete(self, system: str, user: str, kind: str = "decision", json_mode: bool = False):
         self.calls += 1
         if "BABAK 1" in system:
-            text = _r1_text(self.forecast)
+            text = _r1_text(self.forecast, vote=self.vote)
+        elif self.vote == "SELL":
+            text = _r2_text("VETO")
         else:
             text = _r2_text()
         return SimpleNamespace(text=text, model=self.name, vendor=self.vendor, route=self.name,
                                failed_routes=[])
 
 
+def _default_vote(forecast: dict | None) -> str:
+    if not isinstance(forecast, dict):
+        return "BUY"
+    return {"NAIK": "BUY", "TURUN": "HOLD", "SAMPING": "HOLD"}.get(
+        str(forecast.get("forecast_arah") or "").upper(), "BUY")
+
+
 def _parliament(forecasts: dict[str, dict | None]):
     providers = {
-        "claude": _FakeProv("claude", "anthropic", forecasts.get("claude")),
-        "kimi": _FakeProv("kimi", "moonshot", forecasts.get("kimi")),
-        "deepseek": _FakeProv("deepseek", "deepseek", forecasts.get("deepseek")),
+        "claude": _FakeProv("claude", "anthropic", forecasts.get("claude"), _default_vote(forecasts.get("claude"))),
+        "kimi": _FakeProv("kimi", "moonshot", forecasts.get("kimi"), _default_vote(forecasts.get("kimi"))),
+        "deepseek": _FakeProv("deepseek", "deepseek", forecasts.get("deepseek"),
+                              _default_vote(forecasts.get("deepseek"))),
     }
     p_cfg = {
         "min_quorum": 3,
@@ -70,7 +81,7 @@ def _parliament(forecasts: dict[str, dict | None]):
             {"id": "oposisi", "chain": ["deepseek"]},
         ],
     }
-    return CryptoParliament(p_cfg, providers, {"mode": "paper"})
+    return CryptoParliament(p_cfg, providers, {"mode": "paper", "fees": cfg()["fees"]})
 
 
 def _trade_task(scanner_forecast: dict | None = None) -> Task:
@@ -83,28 +94,32 @@ def _trade_task(scanner_forecast: dict | None = None) -> Task:
 
 
 # ------------------------------------------------------------------ parsing forecast parlemen
-def test_parse_round1_forecast_is_optional_and_tolerates_invalid_forecast():
+def test_parse_round1_forecast_required_for_trade_and_optional_for_non_trade():
     plain = parse_round1(_r1_text())
     assert plain["vote"] == "BUY" and plain["forecast_arah"] is None and plain["forecast_horizon_jam"] is None
+    with pytest.raises(InvalidResponse, match="forecast wajib"):
+        parse_round1(_r1_text(), require_forecast=True)
 
     valid = parse_round1(_r1_text({
         "forecast_arah": "naik", "forecast_horizon_jam": 24,
         "forecast_target_harga": 110.0, "forecast_invalidasi_harga": 95.0,
         "forecast_alasan": "momentum positif",
-    }))
+    }), require_forecast=True)
     assert valid["forecast_arah"] == "NAIK"
     assert valid["forecast_horizon_jam"] == 24.0
     assert valid["forecast_target_harga"] == 110.0 and valid["forecast_invalidasi_harga"] == 95.0
     assert valid["forecast_alasan"] == "momentum positif"
 
-    # Forecast rusak/sebagian TIDAK boleh memveto vote BUY (fitur opsional, bukan gerbang entri).
-    partial = parse_round1(_r1_text({"forecast_arah": "NAIK"}))
-    assert partial["vote"] == "BUY" and partial["forecast_arah"] is None
-    bad_horizon = parse_round1(_r1_text({
-        "forecast_arah": "NAIK", "forecast_horizon_jam": 999,
-        "forecast_target_harga": 110.0, "forecast_invalidasi_harga": 95.0,
-    }))
-    assert bad_horizon["vote"] == "BUY" and bad_horizon["forecast_horizon_jam"] is None
+    # Tugas trade: forecast rusak/sebagian atau vote tidak koheren = InvalidResponse (gagal-tertutup).
+    for bad in (
+        {"forecast_arah": "NAIK"},
+        {"forecast_arah": "NAIK", "forecast_horizon_jam": 999,
+         "forecast_target_harga": 110.0, "forecast_invalidasi_harga": 95.0},
+        {"forecast_arah": "TURUN", "forecast_horizon_jam": 24,
+         "forecast_target_harga": 90.0, "forecast_invalidasi_harga": 105.0},
+    ):
+        with pytest.raises(InvalidResponse):
+            parse_round1(_r1_text(bad), require_forecast=True)
 
 
 # ------------------------------------------------------------------ agregasi parlemen + scanner AI
@@ -125,26 +140,31 @@ def test_parliament_aggregates_valid_forecasts_and_reports_plan():
     assert fc["sumber"] == "parlemen" and fc["arah"] == "NAIK"
     assert fc["horizon_jam"] == 36 and fc["target_harga"] == 112.0 and fc["invalidasi_harga"] == 94.0
     assert len(fc["per_kursi"]) == 3 and all(item["valid"] for item in fc["per_kursi"])
-    assert "Rencana awal: NAIK" in format_session(res)
+    assert fc["layak_buy"] is True and fc["forecast_valid"] == 3 and fc["dukungan_buy"] == 3
+    assert fc["biaya_putaran_pct"] == pytest.approx(1.05, abs=1e-3)
+    assert "Rencana awal: NAIK" in format_session(res) and "layak BUY: ya" in format_session(res)
     assert res.seats[0]["forecast_arah"] is not None
     assert par._prediction_log and par._prediction_log[0]["forecast"]["forecast_arah"] == "NAIK"
 
 
-def test_parliament_forecast_falls_back_to_python_then_scanner_ai():
+def test_parliament_forecast_falls_back_to_python_then_scanner_ai_but_blocks_buy():
     no_ai = _parliament({})
     res = no_ai.convene(_trade_task())
-    assert res.decision == "BUY" and res.forecast["sumber"] == "dasar_python"
+    assert res.decision == "HOLD"                     # semua kursi tanpa forecast valid = gagal-tertutup
+    assert res.forecast["sumber"] == "dasar_python" and res.forecast["layak_buy"] is False
     assert res.forecast["target_harga"] == 110.0 and res.forecast["invalidasi_harga"] == 95.0
+    assert res.forecast["forecast_valid"] == 0
 
     scanner = {"arah": "NAIK", "horizon_jam": 12, "target_harga": 108.0,
                "invalidasi_harga": 96.0, "alasan": "gap", "keyakinan": 0.8, "sumber": "scanner_ai"}
     res2 = no_ai.convene(_trade_task(scanner))
+    assert res2.decision == "HOLD"
     assert res2.forecast["sumber"] == "scanner_ai" and res2.forecast["horizon_jam"] == 12
-    assert res2.forecast["keyakinan"] == 0.8
+    assert res2.forecast["keyakinan"] == 0.8 and res2.forecast["layak_buy"] is False
 
     # Forecast yang bertentangan dengan harga (NAIK tapi target < harga) diabaikan.
     res3 = no_ai.convene(_trade_task({**scanner, "target_harga": 90.0}))
-    assert res3.forecast["sumber"] == "dasar_python"
+    assert res3.forecast["sumber"] == "dasar_python" and res3.decision == "HOLD"
 
 
 def test_format_session_without_forecast_does_not_add_plan_line():
@@ -154,7 +174,7 @@ def test_format_session_without_forecast_does_not_add_plan_line():
 
 
 # ------------------------------------------------------------------ scanner AI: forecast per pair
-def test_parse_proposals_optional_forecast_and_independent_propose_merge():
+def test_parse_proposals_requires_forecast_and_independent_propose_merge():
     text = json.dumps({
         "pilihan": ["ETH/IDR"], "keyakinan": 0.8, "alasan": "momentum",
         "forecast": {
@@ -170,12 +190,22 @@ def test_parse_proposals_optional_forecast_and_independent_propose_merge():
     assert set(rec.forecasts) == {"ETH/IDR"}
     assert rec.forecasts["ETH/IDR"]["horizon_jam"] == 24.0
 
+    # Pair terpilih tanpa forecast valid dibuang (gagal-tertutup).
     bad = parse_proposals(json.dumps({
         "pilihan": ["ETH/IDR"], "keyakinan": 0.5,
         "forecast": {"ETH/IDR": {"arah": "NAIK", "horizon_jam": 0,
                                  "target_harga": 105.0, "invalidasi_harga": 95.0}},
     }), ["ETH/IDR"], 2)
-    assert bad.pairs == ["ETH/IDR"] and bad.forecasts == {}
+    assert bad.pairs == [] and bad.forecasts == {}
+    assert any("forecast" in flag for flag in bad.flags)
+    missing = parse_proposals(json.dumps({"pilihan": ["ETH/IDR"], "keyakinan": 0.5}), ["ETH/IDR"], 2)
+    assert missing.pairs == []
+    partial = parse_proposals(json.dumps({
+        "pilihan": ["ETH/IDR", "BTC/IDR"], "keyakinan": 0.5,
+        "forecast": {"ETH/IDR": {"arah": "NAIK", "horizon_jam": 24, "target_harga": 105.0,
+                                 "invalidasi_harga": 95.0}},
+    }), ["ETH/IDR", "BTC/IDR"], 2)
+    assert partial.pairs == ["ETH/IDR"] and set(partial.forecasts) == {"ETH/IDR"}
 
     class Prov:
         def __init__(self, name, forecast):
@@ -191,7 +221,7 @@ def test_parse_proposals_optional_forecast_and_independent_propose_merge():
             "summary": {"pair": "ETH/IDR", "harga": price}}]
     c = cfg()
     analyst = object.__new__(Analyst)
-    analyst.cfg, analyst.parliament = c["ai"], None
+    analyst.cfg, analyst.parliament, analyst.root_cfg = c["ai"], None, c
     analyst.providers = [
         Prov("a", {"arah": "NAIK", "horizon_jam": 12, "target_harga": price * 1.05,
                    "invalidasi_harga": price * 0.97, "alasan": "a"}),
@@ -203,6 +233,24 @@ def test_parse_proposals_optional_forecast_and_independent_propose_merge():
     fc = out[0]["ai_forecast"]
     assert fc["arah"] == "NAIK" and fc["horizon_jam"] == 24 and fc["sumber"] == "scanner_ai"
     assert fc["target_harga"] == pytest.approx(price * 1.06, rel=1e-6)
+
+    # Target di bawah biaya putaran / arah TURUN / tanpa forecast = pair dibuang (gagal-tertutup).
+    for bad_forecast in (
+        {"arah": "NAIK", "horizon_jam": 24, "target_harga": price * 1.002,
+         "invalidasi_harga": price * 0.97, "alasan": "terlalu tipis"},
+        {"arah": "TURUN", "horizon_jam": 24, "target_harga": price * 0.9,
+         "invalidasi_harga": price * 1.05, "alasan": "bearish"},
+        None,
+    ):
+        class BadProv(Prov):
+            def propose_candidates(self, ctx, maximum, _fc=bad_forecast):
+                return CandidateRecommendation(["ETH/IDR"], {}, 0.8, "uji", [],
+                                               {"ETH/IDR": _fc} if _fc is not None else {})
+
+        bad_analyst = object.__new__(Analyst)
+        bad_analyst.cfg, bad_analyst.parliament, bad_analyst.root_cfg = c["ai"], None, c
+        bad_analyst.providers = [BadProv("a", None), BadProv("b", None)]
+        assert bad_analyst.independent_propose(uni, {}, 2) == []
 
 
 # ------------------------------------------------------------------ runner: simpan & tinjau forecast
@@ -220,7 +268,7 @@ def test_runner_stores_forecast_in_thesis_meta_and_review_prompt(monkeypatch):
     bot.panel_async = False
     forecast = {"arah": "NAIK", "horizon_jam": 24, "target_harga": round(price * 1.06, 4),
                 "invalidasi_harga": round(price * 0.97, 4), "keyakinan": 0.7,
-                "sumber": "parlemen", "alasan": "uji"}
+                "sumber": "parlemen", "layak_buy": True, "alasan": "uji"}
     verdict = Verdict(True, 1.0, 0.7, "ok", [], {"parliament": {"decision": "BUY", "forecast": forecast}})
     bot.maybe_enter("BTC/IDR", market.df, price, clock["t"], "2026-01-01", sig=sig_for(price),
                     verdict=verdict, cand=None)
@@ -379,7 +427,7 @@ def test_parse_forecast_edges_accept_numeric_strings_reject_bool_nan_and_empty()
         assert out["forecast_horizon_jam"] is None and out["forecast_target_harga"] is None
 
 
-def test_parliament_forecast_mixed_directions_uses_only_winning_direction_levels():
+def test_parliament_forecast_mixed_directions_uses_winning_levels_but_blocks_buy():
     par = _parliament({
         "claude": {"forecast_arah": "NAIK", "forecast_horizon_jam": 24,
                    "forecast_target_harga": 112.0, "forecast_invalidasi_harga": 94.0},
@@ -387,15 +435,18 @@ def test_parliament_forecast_mixed_directions_uses_only_winning_direction_levels
                  "forecast_target_harga": 114.0, "forecast_invalidasi_harga": 93.0},
         "deepseek": {"forecast_arah": "TURUN", "forecast_horizon_jam": 4,
                      "forecast_target_harga": 90.0, "forecast_invalidasi_harga": 105.0},
-    })
+    }, )
     res = par.convene(_trade_task())
     fc = res.forecast
-    assert res.decision == "BUY" and fc["sumber"] == "parlemen" and fc["arah"] == "NAIK"
-    # TURUN 4 jam dari minoritas tidak boleh menggeser median horizon/level mayoritas NAIK.
+    # TURUN dari minoritas tidak mendukung BUY: keputusan HOLD (gagal-tertutup), tetapi level mayoritas
+    # NAIK tetap dihitung dari kursi yang sepakat.
+    assert res.decision == "HOLD" and "APPROVE tidak sah" in res.reason
+    assert fc["sumber"] == "parlemen" and fc["arah"] == "NAIK"
     assert fc["horizon_jam"] == 30
     assert fc["target_harga"] == pytest.approx(113.0)
     assert fc["invalidasi_harga"] == pytest.approx(93.5)
     assert len(fc["per_kursi"]) == 3 and all(item["valid"] for item in fc["per_kursi"])
+    assert fc["dukungan_buy"] == 2 and fc["layak_buy"] is False
 
 
 def test_scanner_samping_and_bool_forecasts_validated_then_fallback():
@@ -404,6 +455,7 @@ def test_scanner_samping_and_bool_forecasts_validated_then_fallback():
             "invalidasi_harga": "95", "keyakinan": "0.8", "alasan": "range"}
     res = no_ai.convene(_trade_task(good))
     fc = res.forecast
+    assert res.decision == "HOLD" and fc["layak_buy"] is False
     assert fc["sumber"] == "scanner_ai" and fc["arah"] == "SAMPING"
     assert fc["horizon_jam"] == 12 and fc["target_harga"] == pytest.approx(105.0)
     assert fc["invalidasi_harga"] == pytest.approx(95.0) and fc["keyakinan"] == 0.8
@@ -411,8 +463,10 @@ def test_scanner_samping_and_bool_forecasts_validated_then_fallback():
     for field, value in (("target_harga", 90.0), ("invalidasi_harga", 110.0),
                          ("horizon_jam", True), ("horizon_jam", 0), ("target_harga", float("nan"))):
         bad = {**good, field: value}
-        out = no_ai.convene(_trade_task(bad)).forecast
+        res_bad = no_ai.convene(_trade_task(bad))
+        out = res_bad.forecast
         assert out["sumber"] == "dasar_python", (field, value)
+        assert res_bad.decision == "HOLD"
 
 
 def test_merge_forecasts_mixed_direction_and_invalid_items():
@@ -560,7 +614,7 @@ def test_forecast_end_to_end_does_not_change_order_and_feeds_report_and_lessons(
 
     forecast = {"arah": "NAIK", "horizon_jam": 24, "target_harga": 140.0,
                 "invalidasi_harga": 90.0, "keyakinan": 0.8,
-                "sumber": "parlemen", "alasan": "uji integrasi"}
+                "sumber": "parlemen", "layak_buy": True, "alasan": "uji integrasi"}
 
     class NoForecastPanel(ForecastPanel):
         def select_candidates(self, ranked, ctx):
@@ -577,24 +631,22 @@ def test_forecast_end_to_end_does_not_change_order_and_feeds_report_and_lessons(
     bot_b.step()
 
     pos_f, pos_b = store_f.positions(), store_b.positions()
-    assert len(pos_f) == 1 and len(pos_b) == 1
-    pf, pb = pos_f[0], pos_b[0]
+    assert len(pos_f) == 1 and len(pos_b) == 0   # tanpa forecast layak BUY = HOLD (gagal-tertutup)
+    assert any("gerbang forecast parlemen" in m for m in notif_b.msgs)
+    pf = pos_f[0]
     meta_f = store_f.get("posmeta:BTC/IDR")
-    meta_b = store_b.get("posmeta:BTC/IDR")
     # Forecast tidak boleh mengubah order/ukuran/stop/target resmi dari Python.
-    assert pf.entry_price == pytest.approx(pb.entry_price)
-    assert pf.qty == pytest.approx(pb.qty)
-    assert pf.cost_idr == pytest.approx(pb.cost_idr)
-    assert pf.stop_price == pytest.approx(pb.stop_price)
-    assert meta_f["target_1"] == pytest.approx(meta_b["target_1"])
-    assert meta_f["strategy"] == meta_b["strategy"]
+    assert pf.entry_price == pytest.approx(price_f)
     assert meta_f["forecast"]["sumber"] == "parlemen"
     assert meta_f["forecast"]["target_harga"] == pytest.approx(140.0)
-    assert meta_b["forecast"]["sumber"] == "dasar_python"
 
     thesis = store_f.decisions("trade_thesis", 5)[0][3]
     assert thesis["forecast"]["arah"] == "NAIK"
     assert "forecast:NAIK/24j" in thesis["thesis"]
+
+    # Order resmi tetap dihitung Python, bukan forecast (target sinyal 6%, stop 2%).
+    assert meta_f["target_1"] == pytest.approx(price_f * 1.06, rel=1e-6)
+    assert pf.stop_price == pytest.approx(price_f * 0.98, rel=1e-6)
 
     market_f.price = price_f * 0.95
     clock_f["t"] += 4 * 3600

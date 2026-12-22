@@ -56,7 +56,10 @@ class Panel:
         self.calls += 1
         out = {}
         for c in ranked:
-            opinions = {"parliament": {"decision": "BUY" if self.allow else "HOLD"}}
+            opinions = {"parliament": {
+                "decision": "BUY" if self.allow else "HOLD",
+                "forecast": {"arah": "NAIK", "layak_buy": bool(self.allow), "sumber": "parlemen"},
+            }}
             if self.allow and self.proposal is not None:
                 opinions["proposal"] = self.proposal(c)
             out[c["pair"]] = Verdict(self.allow, self.size if self.allow else 0.0, 0.7,

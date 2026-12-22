@@ -17,9 +17,28 @@ from helpers import cfg, synth
 
 
 # ------------------------------------------------------------------ alat bantu
-def r1(vote="BUY", size=0.6, conf=0.7, scratch="mikir", answer="Jawaban uji.", args=("tren naik",)):
+PRICE_TRADE = 1_000_000.0
+
+
+def _forecast_for(vote, price=PRICE_TRADE):
+    if vote == "SELL":
+        return {"forecast_arah": "TURUN", "forecast_horizon_jam": 24,
+                "forecast_target_harga": round(price * 0.90, 4),
+                "forecast_invalidasi_harga": round(price * 1.05, 4),
+                "forecast_alasan": "uji turun"}
+    return {"forecast_arah": "NAIK", "forecast_horizon_jam": 24,
+            "forecast_target_harga": round(price * 1.10, 4),
+            "forecast_invalidasi_harga": round(price * 0.95, 4),
+            "forecast_alasan": "uji naik"}
+
+
+def r1(vote="BUY", size=0.6, conf=0.7, scratch="mikir", answer="Jawaban uji.", args=("tren naik",), forecast=None):
     body = {"vote": vote, "confidence": conf, "position_size_multiplier": size if vote == "BUY" else 0,
             "answer": answer, "key_arguments": list(args), "risk_considerations": ["spread lebar"], "risk_flags": []}
+    if forecast is True:
+        forecast = _forecast_for(vote)
+    if isinstance(forecast, dict):
+        body.update(forecast)
     pad = f"<critical_scratchpad>{scratch}</critical_scratchpad>" if scratch is not None else ""
     return pad + json.dumps(body)
 
@@ -48,7 +67,7 @@ class Stub:
 
 
 def voter(vote, size=0.6, v2="APPROVE", size2=0.5):
-    return lambda n, system, prompt: (r2(v2, size2) if "BABAK 2" in system else r1(vote, size))
+    return lambda n, system, prompt: (r2(v2, size2) if "BABAK 2" in system else r1(vote, size, forecast=True))
 
 
 E401 = lambda *a: RuntimeError("panggilan Claude gagal (AuthenticationError HTTP 401: invalid x-api-key)")
@@ -62,7 +81,7 @@ def parliament(behaves, factions=None, mode="paper", extra=None, clock=None):
     provs = {n: Stub(n, v, b) for n, (v, b) in behaves.items()}
     pcfg = {"enabled": True, "factions": factions or THREE, **(extra or {})}
     kwargs = {"health": ProviderHealth(clock=clock)} if clock else {}
-    return CryptoParliament(pcfg, provs, {"mode": mode, "ai": {}}, **kwargs), provs
+    return CryptoParliament(pcfg, provs, {"mode": mode, "ai": {}, "fees": cfg()["fees"]}, **kwargs), provs
 
 
 def three(votes=("BUY", "BUY", "BUY"), **kw):
@@ -121,7 +140,7 @@ def test_fast_path_unanimous_buy_takes_conservative_size_in_one_round():
 
 def test_trade_unanimity_still_requires_a_second_approval_round():
     par, provs = three(("BUY", "BUY", "BUY"))
-    result = par.convene(Task("trade", data={"candidate": {"pair": "BTC/IDR"}}))
+    result = par.convene(Task("trade", data={"candidate": {"pair": "BTC/IDR", "harga_sekarang": PRICE_TRADE}}))
     assert (result.decision, result.rounds) == ("BUY", 2)
     assert all(len(p.calls) == 2 for p in provs.values())
 
@@ -296,7 +315,7 @@ def test_soft_standby_is_retried_when_it_would_leave_zero_members():
 
 
 # ------------------------------------------------------------------ gerbang trading
-TRADE = Task("trade", data={"candidate": {"pair": "BTC/IDR"}})
+TRADE = Task("trade", data={"candidate": {"pair": "BTC/IDR", "harga_sekarang": PRICE_TRADE}})
 
 
 def test_trade_blocked_when_virtual_double_chamber():
@@ -339,6 +358,64 @@ def test_diverse_vendors_keep_full_size():
     par, _ = three()
     res = par.convene(TRADE)
     assert res.decision == "BUY" and res.position_size_factor == 0.5 and not res.monoculture
+
+
+def test_trade_forecast_is_mandatory_and_missing_price_fails_closed():
+    # Tanpa forecast lengkap: parse_round1 gagal -> kursi invalid -> HOLD.
+    no_forecast = lambda n, system, prompt: r2() if "BABAK 2" in system else r1("BUY", forecast=None)
+    par, _ = parliament({"claude": ("anthropic", no_forecast), "kimi": ("moonshot", no_forecast),
+                         "deepseek": ("deepseek", no_forecast)})
+    res = par.convene(TRADE)
+    assert res.decision == "HOLD" and res.forecast["layak_buy"] is False
+    assert res.forecast["forecast_valid"] == 0
+    assert any("forecast wajib" in str(s.get("reason", "")) for s in res.seats)
+
+    # Forecast ada tetapi harga acuan tidak ada di data kandidat: tidak bisa diverifikasi -> HOLD.
+    par2, _ = three()
+    no_price = Task("trade", data={"candidate": {"pair": "BTC/IDR"}})
+    res2 = par2.convene(no_price)
+    assert res2.decision == "HOLD" and res2.forecast["layak_buy"] is False
+    assert any("harga acuan" in str(s.get("reason", "")) for s in res2.seats)
+
+
+def test_trade_forecast_target_must_cover_roundtrip_cost_and_multiple():
+    def flat_voter(target_mult):
+        def behave(n, system, prompt):
+            if "BABAK 2" in system:
+                return r2()
+            fc = {"forecast_arah": "NAIK", "forecast_horizon_jam": 24,
+                  "forecast_target_harga": round(PRICE_TRADE * target_mult, 4),
+                  "forecast_invalidasi_harga": round(PRICE_TRADE * 0.95, 4),
+                  "forecast_alasan": "tipis"}
+            return r1("BUY", forecast=fc)
+        return behave
+
+    # Target +0,2% < biaya putaran 1,05%: BUY tidak sah (gagal-tertutup).
+    thin, _ = parliament({"claude": ("anthropic", flat_voter(1.002)), "kimi": ("moonshot", flat_voter(1.002)),
+                          "deepseek": ("deepseek", flat_voter(1.002))})
+    res = thin.convene(TRADE)
+    assert res.decision == "HOLD" and res.forecast["layak_buy"] is False
+    assert res.forecast["target_min_layak"] == pytest.approx(PRICE_TRADE * 1.0105, rel=1e-4)
+    assert any("belum menutup biaya putaran" in str(s.get("reason", "")) for s in res.seats)
+
+    # Target +1,5% lolos biaya 1,05%, tetapi gagal bila pengali minimum dinaikkan ke 2,0 (2,10%).
+    ok, _ = parliament({"claude": ("anthropic", flat_voter(1.015)), "kimi": ("moonshot", flat_voter(1.015)),
+                        "deepseek": ("deepseek", flat_voter(1.015))})
+    assert ok.convene(TRADE).decision == "BUY"
+    strict, _ = parliament({"claude": ("anthropic", flat_voter(1.015)), "kimi": ("moonshot", flat_voter(1.015)),
+                            "deepseek": ("deepseek", flat_voter(1.015))},
+                           extra={"forecast_min_edge_multiple": 2.0})
+    res_strict = strict.convene(TRADE)
+    assert res_strict.decision == "HOLD" and res_strict.forecast["layak_buy"] is False
+    assert res_strict.forecast["target_min_layak"] == pytest.approx(PRICE_TRADE * 1.021, rel=1e-4)
+
+
+def test_trade_prompts_carry_forecast_skill_and_price_requirement():
+    par, provs = three()
+    par.convene(TRADE)
+    first = provs["deepseek"].calls[0]
+    assert "KETERAMPILAN WAJIB PARLEMEN" in first["system"] and "FORECAST WAJIB" in first["system"]
+    assert "syarat_forecast" in first["prompt"] and "target_min_layak" in first["prompt"]
 
 
 # ------------------------------------------------------------------ informasi per fraksi & keamanan prompt
