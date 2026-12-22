@@ -318,7 +318,9 @@ def main(argv=None):
                           "positions": [p.__dict__ for p in s.positions()],
                           "last_market_error": s.get("last_market_error"),
                           "audit_veto_parlemen": veto_report(s),
-                          "akurasi_forecast": forecast_report(s)}, indent=2, default=str))
+                          "akurasi_forecast": forecast_report(
+                              s, min_sample=int(cfg["risk"].get("min_sample_trades", 30)))},
+                         indent=2, default=str))
     elif a.cmd == "backup-db":
         from .operations import backup_database
         print(json.dumps(backup_database(cfg["paths"]["db"], a.out), ensure_ascii=False))

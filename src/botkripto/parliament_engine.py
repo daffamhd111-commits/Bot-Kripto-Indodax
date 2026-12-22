@@ -371,6 +371,7 @@ def _parse_forecast(data: dict) -> dict:
 
     Forecast hanya rencana untuk evaluasi pembelajaran; ia tidak boleh membuat vote BUY gagal.
     Bila satu field inti diisi, field inti lain wajib lengkap agar tidak ada rencana setengah jadi.
+    Angka numerik dalam bentuk string (mis. "24") diterima agar keluaran model tetap terbaca.
     """
     empty = {k: None for k in FORECAST_KEYS}
     raw = {k: data.get(k) for k in FORECAST_KEYS}
@@ -387,15 +388,21 @@ def _parse_forecast(data: dict) -> dict:
 
         def number(key: str) -> float:
             value = raw[key]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            if isinstance(value, bool) or value is None:
                 raise ValueError(f"{key} tidak valid")
-            return float(value)
+            if isinstance(value, str):
+                value = value.strip()
+                if not value:
+                    raise ValueError(f"{key} tidak valid")
+            try:
+                result = float(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"{key} tidak valid") from None
+            if not math.isfinite(result) or result <= 0:
+                raise ValueError(f"{key} tidak valid")
+            return result
 
-        horizon_raw = raw["forecast_horizon_jam"]
-        if isinstance(horizon_raw, bool) or not isinstance(horizon_raw, (int, float)) \
-                or not math.isfinite(horizon_raw):
-            raise ValueError("horizon tidak valid")
-        horizon = float(horizon_raw)
+        horizon = number("forecast_horizon_jam")
         if not 1 <= horizon <= FORECAST_MAX_HORIZON_JAM:
             raise ValueError("horizon di luar batas")
         return {
@@ -476,9 +483,14 @@ def _default_horizon(cfg: dict) -> int:
     p = cfg.get("parliament") if isinstance(cfg, dict) else None
     if not isinstance(p, dict):
         p = cfg if isinstance(cfg, dict) else {}
+    raw = p.get("forecast_horizon_hours")
+    if raw is None:
+        raw = p.get("audit_horizon_hours", 48)
     try:
-        value = float(p.get("forecast_horizon_hours", p.get("audit_horizon_hours", 48)))
+        value = float(raw)
     except (TypeError, ValueError):
+        value = 48.0
+    if not math.isfinite(value):
         value = 48.0
     return int(max(1, min(FORECAST_MAX_HORIZON_JAM, value)))
 
@@ -486,6 +498,8 @@ def _default_horizon(cfg: dict) -> int:
 def _forecast_consistent(item: dict, price: float) -> bool:
     arah = str(item.get("arah") or "").upper()
     if arah not in FORECAST_ARAH:
+        return False
+    if any(isinstance(item.get(key), bool) for key in ("target_harga", "invalidasi_harga", "horizon_jam")):
         return False
     try:
         target, invalid, horizon = float(item["target_harga"]), float(item["invalidasi_harga"]), float(item["horizon_jam"])
@@ -500,6 +514,8 @@ def _forecast_consistent(item: dict, price: float) -> bool:
             return False
         if arah == "TURUN" and not (target < price and invalid > price):
             return False
+        if arah == "SAMPING" and not (invalid < price < target):
+            return False
     return True
 
 
@@ -511,11 +527,31 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
     base_raw = cand.get("rencana_dasar_python") if isinstance(cand.get("rencana_dasar_python"), dict) else {}
 
     def _positive(value, fallback):
+        if isinstance(value, bool) or value is None:
+            return fallback
         try:
-            number = float(value)
+            number = float(value.strip() if isinstance(value, str) else value)
         except (TypeError, ValueError):
             return fallback
         return number if math.isfinite(number) and number > 0 else fallback
+
+    def _opt01(value) -> float | None:
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            number = float(value.strip() if isinstance(value, str) else value)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+            return None
+        return number
+
+    def _pick(raw: dict, *keys):
+        for key in keys:
+            value = raw.get(key)
+            if value is not None:
+                return value
+        return None
 
     try:
         price = float(cand.get("harga_sekarang") or cand.get("harga_sinyal") or 0.0)
@@ -561,18 +597,18 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
     scanner_raw = cand.get("usulan_scanner_ai")
     if isinstance(scanner_raw, dict):
         scanner_item = {
-            "arah": str(scanner_raw.get("arah") or scanner_raw.get("forecast_arah") or "").upper(),
-            "horizon_jam": scanner_raw.get("horizon_jam", scanner_raw.get("forecast_horizon_jam")),
-            "target_harga": scanner_raw.get("target_harga", scanner_raw.get("forecast_target_harga")),
-            "invalidasi_harga": scanner_raw.get("invalidasi_harga", scanner_raw.get("forecast_invalidasi_harga")),
-            "alasan": scanner_raw.get("alasan") or scanner_raw.get("forecast_alasan") or "",
-            "keyakinan": scanner_raw.get("keyakinan"),
+            "arah": str(_pick(scanner_raw, "arah", "forecast_arah") or "").upper(),
+            "horizon_jam": _pick(scanner_raw, "horizon_jam", "forecast_horizon_jam"),
+            "target_harga": _pick(scanner_raw, "target_harga", "forecast_target_harga"),
+            "invalidasi_harga": _pick(scanner_raw, "invalidasi_harga", "forecast_invalidasi_harga"),
+            "alasan": _pick(scanner_raw, "alasan", "forecast_alasan") or "",
+            "keyakinan": _pick(scanner_raw, "keyakinan", "confidence"),
         }
         scanner_item["valid"] = _forecast_consistent(scanner_item, price)
     out = {
         "arah": base["arah"], "horizon_jam": base["horizon_jam"],
         "target_harga": base["target_harga"], "invalidasi_harga": base["invalidasi_harga"],
-        "keyakinan": round(max(0.0, min(1.0, float(confidence))), 3),
+        "keyakinan": round(_opt01(confidence) or 0.0, 3),
         "sumber": "dasar_python",
         "alasan": "rencana dasar Python; AI tidak mengisi forecast yang dapat diverifikasi",
         "dasar_python": base, "per_kursi": per_seat,
@@ -583,11 +619,14 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
         for item in valid:
             counts[item["arah"]] = counts.get(item["arah"], 0) + 1
         arah = sorted(counts, key=lambda key: (-counts[key], key))[0]
+        # Median level hanya dari kursi yang sepakat dengan arah mayoritas agar rencana
+        # tidak mencampur target NAIK dengan target TURUN (bisa menghasilkan level tidak konsisten).
+        chosen = [item for item in valid if item["arah"] == arah]
         horizon = round(max(1.0, min(float(FORECAST_MAX_HORIZON_JAM),
-                                      float(statistics.median(float(x["horizon_jam"]) for x in valid)))))
-        target = float(statistics.median(float(x["target_harga"]) for x in valid))
-        invalid = float(statistics.median(float(x["invalidasi_harga"]) for x in valid))
-        reasons = [str(x["alasan"]).strip() for x in valid if str(x["alasan"]).strip()]
+                                      float(statistics.median(float(x["horizon_jam"]) for x in chosen)))))
+        target = float(statistics.median(float(x["target_harga"]) for x in chosen))
+        invalid = float(statistics.median(float(x["invalidasi_harga"]) for x in chosen))
+        reasons = [str(x["alasan"]).strip() for x in chosen if str(x["alasan"]).strip()]
         out.update({
             "arah": arah, "horizon_jam": horizon,
             "target_harga": round(target, 4), "invalidasi_harga": round(invalid, 4),
@@ -597,12 +636,9 @@ def _build_trade_forecast(task_data: dict, outcomes: list, confidence: float, cf
         return out
     if scanner_item and scanner_item.get("valid"):
         keyakinan = out["keyakinan"]
-        try:
-            raw_conf = float(cast(Any, scanner_item.get("keyakinan")))
-            if math.isfinite(raw_conf) and 0 <= raw_conf <= 1:
-                keyakinan = round(raw_conf, 3)
-        except (TypeError, ValueError):
-            pass
+        parsed_conf = _opt01(scanner_item.get("keyakinan"))
+        if parsed_conf is not None:
+            keyakinan = round(parsed_conf, 3)
         out.update({
             "arah": scanner_item["arah"],
             "horizon_jam": round(float(cast(Any, scanner_item["horizon_jam"]))),

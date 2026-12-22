@@ -2,6 +2,7 @@
 import concurrent.futures as cf
 import dataclasses
 import json
+import math
 import sys
 import time
 import traceback
@@ -605,8 +606,20 @@ class Bot:
                     break
             if not thesis:
                 return
-            entry_price = thesis.get("entry_price", 0)
-            exit_price = pos.entry_price + (pnl / pos.qty if pos.qty else 0)
+            thesis_entry = thesis.get("entry_price", 0)
+            try:
+                pos_entry = float(pos.entry_price)
+            except (TypeError, ValueError):
+                pos_entry = 0.0
+            # Evaluasi memakai harga masuk aktual (fill) bila tersedia, bukan estimasi sebelum order.
+            entry_price = pos_entry if math.isfinite(pos_entry) and pos_entry > 0 else thesis_entry
+            try:
+                basis_entry = float(entry_price)
+            except (TypeError, ValueError):
+                basis_entry = 0.0
+            if not math.isfinite(basis_entry) or basis_entry <= 0:
+                basis_entry = 0.0
+            exit_price = basis_entry + (pnl / pos.qty if pos.qty else 0)
             thesis_text = thesis.get("thesis", "")
             exit_cond = thesis.get("exit_conditions", "")
             # Apakah tesis benar (untuk alasan yang tepat) atau hanya kebetulan untung?
@@ -618,13 +631,19 @@ class Bot:
             risk_idr = float((meta or {}).get("risk_idr") or 0.0)
             if risk_idr <= 0:
                 try:
-                    risk_per_unit = float(entry_price) - float(thesis.get("stop_price") or 0.0)
-                    risk_idr = risk_per_unit * float(pos.qty or 0.0)
+                    risk_per_unit = basis_entry - float(thesis.get("stop_price") or 0.0)
+                    risk_idr = max(0.0, risk_per_unit) * float(pos.qty or 0.0)
                 except (TypeError, ValueError):
                     risk_idr = 0.0
             r_multiple = round(pnl / risk_idr, 3) if risk_idr > 0 else None
+            holding_hours = None
+            thesis_ts = thesis.get("ts")
+            if isinstance(thesis_ts, (int, float)) and not isinstance(thesis_ts, bool):
+                holding_hours = round(max(0.0, (now - float(thesis_ts)) / 3600.0), 2)
             forecast = thesis.get("forecast") if isinstance(thesis.get("forecast"), dict) else {}
-            fc_eval = parliament_audit.evaluate_forecast(forecast, entry_price, exit_price, r_multiple) if forecast else {}
+            fc_eval = (parliament_audit.evaluate_forecast(
+                forecast, basis_entry, exit_price, r_multiple, elapsed_hours=holding_hours)
+                if forecast else {})
             # Catat ulasan
             review = {
                 "pair": pair,
@@ -643,9 +662,8 @@ class Bot:
             if fc_eval:
                 review.update(fc_eval)
                 review["r_multiple"] = r_multiple
-            thesis_ts = thesis.get("ts")
-            if isinstance(thesis_ts, (int, float)) and not isinstance(thesis_ts, bool):
-                review["holding_hours"] = round(max(0.0, (now - float(thesis_ts)) / 3600.0), 2)
+            if holding_hours is not None:
+                review["holding_hours"] = holding_hours
             self.store.log(pair, "trade_review", review)
         except Exception as exc:
             print(f"[bot] tulis trade_review gagal: {type(exc).__name__}")
@@ -1359,11 +1377,15 @@ class Bot:
             session = opinions.get("parliament") if isinstance(opinions, dict) else None
             forecast = session.get("forecast") if isinstance(session, dict) else None
             if isinstance(forecast, dict) and forecast.get("arah"):
-                return dict(forecast)
+                result = dict(forecast)
+                if not result.get("sumber"):
+                    result["sumber"] = "parlemen"
+                return result
             if isinstance(cand, dict) and isinstance(cand.get("ai_forecast"), dict):
                 ai_fc = dict(cand["ai_forecast"])
                 if ai_fc.get("arah"):
-                    ai_fc.setdefault("sumber", "scanner_ai")
+                    if not ai_fc.get("sumber"):
+                        ai_fc["sumber"] = "scanner_ai"
                     return ai_fc
         except Exception:
             pass
@@ -1375,9 +1397,22 @@ class Bot:
             if price_f <= 0 or stop_f <= 0 or target_f <= 0:
                 return {}
             pcfg = self.cfg.get("parliament") or {}
-            horizon = int(pcfg.get("forecast_horizon_hours", pcfg.get("audit_horizon_hours", 48)))
-            horizon = max(1, min(168, horizon))
-            confidence = float(getattr(verdict, "confidence", 0.0) or 0.0)
+            raw_horizon = pcfg.get("forecast_horizon_hours")
+            if raw_horizon is None:
+                raw_horizon = pcfg.get("audit_horizon_hours", 48)
+            try:
+                horizon_value = float(raw_horizon)
+            except (TypeError, ValueError):
+                horizon_value = 48.0
+            if not math.isfinite(horizon_value):
+                horizon_value = 48.0
+            horizon = max(1, min(168, int(horizon_value)))
+            try:
+                confidence = float(getattr(verdict, "confidence", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                confidence = 0.0
+            if not math.isfinite(confidence):
+                confidence = 0.0
             return {
                 "arah": "NAIK", "horizon_jam": horizon,
                 "target_harga": round(target_f, 4), "invalidasi_harga": round(stop_f, 4),
@@ -1390,11 +1425,12 @@ class Bot:
     def _record_veto(self, candidate, price, verdict):
         try:
             session = (verdict.opinions or {}).get("parliament") if isinstance(verdict.opinions, dict) else None
-            if isinstance(candidate, dict) and isinstance(candidate.get("ai_forecast"), dict):
-                has_parliament_forecast = isinstance(session, dict) and isinstance(session.get("forecast"), dict)
-                if not has_parliament_forecast:
-                    session = {**(session if isinstance(session, dict) else {}),
-                               "forecast": candidate["ai_forecast"]}
+            # Evaluasi veto memakai urutan yang sama dengan entri: forecast parlemen -> scanner AI ->
+            # rencana dasar Python, agar setiap veto punya pembanding yang dapat dinilai.
+            forecast = self._entry_forecast(
+                candidate, verdict, candidate.get("signal") if isinstance(candidate, dict) else None, price)
+            if forecast:
+                session = {**(session if isinstance(session, dict) else {}), "forecast": forecast}
             parliament_audit.record_veto(self.store, candidate["pair"], candidate["signal"], price, verdict.reason, session)
         except Exception as exc:
             print(f"[bot] catat veto gagal: {type(exc).__name__}")
@@ -1430,6 +1466,26 @@ class Bot:
                            ("rata2_r_saat_salah", "Rata-rata R saat salah")):
             value = report.get(key)
             lines.append(f"  • {label}: {f'{value:+.2f}' if value is not None else '—'}")
+        per_sumber = report.get("per_sumber")
+        if isinstance(per_sumber, dict):
+            for source in sorted(per_sumber):
+                item = per_sumber[source]
+                if not isinstance(item, dict):
+                    continue
+                acc = item.get("akurasi_pct")
+                avg_r = item.get("rata2_r")
+                acc_text = f"{acc:.1f}%" if isinstance(acc, (int, float)) and not isinstance(acc, bool) else "—"
+                r_text = f"{avg_r:+.2f}" if isinstance(avg_r, (int, float)) and not isinstance(avg_r, bool) else "—"
+                name = security.sanitize_text(str(source), 40)
+                lines.append(f"  • Sumber {name}: {item.get('dinilai', 0)} dinilai, "
+                             f"akurasi {acc_text}, R {r_text}")
+        horizon_pct = report.get("horizon_dipatuhi_pct")
+        if horizon_pct is not None:
+            lines.append(f"  • Hasil dalam horizon forecast: {horizon_pct:.1f}% "
+                         f"({report.get('horizon_dinilai', 0)} dinilai)")
+        if report.get("sampel_cukup") is False:
+            lines.append(f"  • Sampel {report.get('forecast_dinilai', 0)} < {report.get('min_sampel', 30)}; "
+                         "belum cukup untuk menyimpulkan kualitas forecast.")
         return "\n".join(lines)
 
     def _load_faction_weights(self) -> None:
@@ -1946,7 +2002,8 @@ class Bot:
             if time.time() - last_hb > 86400:
                 report = parliament_audit.veto_report(self.store)
                 veto_lines = self._format_veto_report(report)
-                forecast_lines = self._format_forecast_report(parliament_audit.forecast_report(self.store))
+                forecast_lines = self._format_forecast_report(parliament_audit.forecast_report(
+                    self.store, min_sample=int(self.cfg["risk"].get("min_sample_trades", 30))))
                 self.notify.send("\u2764 Heartbeat Harian\n" + self._status_text({}) + "\n" + veto_lines
                                  + "\n" + forecast_lines)
                 last_hb = time.time()

@@ -133,8 +133,8 @@ ST-9: `signals.py` (SMA/breakout/RSI lama, tanpa target) hanya dipakai bila `ent
 | PA-12 | Parlemen hanya boleh memimpin live bila bot bayangan B terbukti mengungguli A setelah biaya pada sampel cukup (`report` → `keputusan_live.approved`). |
 | PA-13 | Dalam voting trade, fraksi yang menerima bukti kandidat membandingkan ringkasan fitur 20 candle tertutup timeframe utama dengan keselarasan MTF. Histori adalah bukti kondisi masa lalu, bukan prediksi atau pengganti veto/gerbang Python; fraksi Makro tetap tidak menerima telemetri harga/kandidat. |
 | PA-14 | Usulan kandidat independen (`ai.propose`) hanya **menunjuk pair** dari ringkasan yang angkanya dihitung Python (tidak boleh pair di luar daftar). Entry/stop/target dihitung Python (stop 2×ATR, target tetap `target_atr`×ATR — bukan dihitung dari RR); usulan wajib lolos likuiditas, premium lokal, rezim BTC, bukti metode 3/5, RR bersih, anomali, parlemen, kedalaman, dan RiskManager. Hanya `role: lead` dan hanya mengisi slot `max_candidates` yang tidak dipakai pemindai: sidang/entri tidak bertambah, kandidat aturan tidak tergeser, Bot A tetap aturan saja. |
-| PA-15 | **Rencana awal (forecast) opsional** dari babak 1 Parlemen atau usulan scanner AI: arah (NAIK/TURUN/SAMPING), horizon 1–168 jam, target, dan invalidasi. Ini hanya hipotesis untuk evaluasi, **tidak** mengubah stop/target/ukuran/order resmi yang dihitung Python; forecast rusak/sebagian diabaikan dan tidak memveto vote atau usulan pair. Urutan sumber: forecast kursi valid (mayoritas arah + median level) → usulan scanner AI yang konsisten dengan harga → rencana dasar Python. |
-| PA-16 | Parlemen dan scanner AI **belajar dari kesalahan**: forecast dan imbalan R aktual disimpan pada `trade_thesis`/`veto_audit`, dinilai pada `trade_review`/`veto_outcome` (arah benar/salah, R setelah biaya), lalu dipakai untuk laporan akurasi forecast dan `past_mistakes`. Ini tidak mengubah pagar risiko atau kuorum. |
+| PA-15 | **Rencana awal (forecast) opsional** dari babak 1 Parlemen atau usulan scanner AI: arah (NAIK/TURUN/SAMPING), horizon 1–168 jam, target, dan invalidasi. Ini hanya hipotesis untuk evaluasi, **tidak** mengubah stop/target/ukuran/order resmi yang dihitung Python; forecast rusak/sebagian, angka non-hingga/boolean, atau level tidak konsisten dengan harga (NAIK: target > harga > invalidasi; TURUN: target < harga < invalidasi; SAMPING: invalidasi < harga < target) diabaikan dan tidak memveto vote atau usulan pair. Urutan sumber: forecast kursi valid (arah mayoritas; median horizon/level hanya dari kursi dengan arah itu) → usulan scanner AI yang konsisten dengan harga → rencana dasar Python. |
+| PA-16 | Parlemen dan scanner AI **belajar dari kesalahan**: forecast dan imbalan R aktual disimpan pada `trade_thesis`/`veto_audit` (veto tanpa forecast memakai rencana dasar Python), dinilai pada `trade_review`/`veto_outcome` (arah benar/salah, target/invalidasi, horizon dari waktu keluar, R setelah biaya), lalu dipakai untuk laporan akurasi forecast (total, per arah, per sumber, peringatan sampel < 30) dan `past_mistakes`. Evaluasi memakai harga keluar, bukan high/low intra-trade. Ini tidak mengubah pagar risiko atau kuorum. |
 
 ## 10. Pagar keras `guard.py` (GD)
 
@@ -197,7 +197,7 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | EV-4 | Gerbang live (berurutan): paper lama + sampel ≥ 30 trade + ekspektasi bersih > 0 + drawdown terkendali → `check-indodax` lolos → live dengan profil konservatif dan modal kecil. Parlemen memimpin hanya bila PA-12 terpenuhi. |
 | EV-5 | `ruin`: peluang menyentuh batas keras per profil; sampel kecil ditandai tidak andal. |
 | EV-6 | `calibrate` melaporkan statistik trade menurut kuartil rank ATR 100 candle pada candle sinyal, beserta momentum 20 candle rata-rata. Ini diagnostik deskriptif saja; tidak mengubah strategi, konsensus, atau ukuran posisi. |
-| EV-7 | `forecast_report` (ikut di `report`, `status`, dan heartbeat harian) melaporkan akurasi arah forecast, jumlah benar/salah, serta rata-rata R keseluruhan dan saat benar/salah, dari trade nyata dan veto hipotetis. Angka ini evaluatif; belum membuktikan kemampuan prediksi AI. |
+| EV-7 | `forecast_report` (ikut di `report`, `status`, dan heartbeat harian) melaporkan akurasi arah forecast, jumlah benar/salah, rata-rata R keseluruhan dan saat benar/salah, target/invalidasi tercapai, hasil dalam horizon, rincian per arah dan per sumber (`parlemen`/`scanner_ai`/`dasar_python`), serta peringatan bila sampel < `min_sample_trades` (30), dari trade nyata dan veto hipotetis. Evaluasi memakai harga keluar dan elapsed, bukan high/low intra-trade. Angka ini evaluatif; belum membuktikan kemampuan prediksi AI. |
 
 ## 15. Kriteria penerimaan (AC) dan uji yang membuktikannya
 
@@ -219,7 +219,7 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | AC-14 | Migrasi SQLite idempoten, data lama dipertahankan; restore tervalidasi; retensi tidak menghapus trade | `test_enterprise_ops.py` |
 | AC-15 | Config tidak valid ditolak; overlay lingkungan tidak mengaktifkan live; health membedakan ok/degraded/unhealthy | `test_enterprise_ops.py` |
 | AC-16 | Adaptor data hanya memanggil endpoint baca; permintaan AI tidak memuat field order/withdraw | `test_contracts.py` |
-| AC-17 | Forecast opsional tidak memveto keputusan; evaluasi R dan laporan forecast tersimpan | `test_forecast_learning.py` |
+| AC-17 | Forecast opsional tidak memveto keputusan dan tidak mengubah ukuran/stop/target/order; evaluasi R, horizon, laporan per sumber, dan lessons tersimpan | `test_forecast_learning.py` |
 | AC-14 | Bot bayangan A/B, laporan, ruin, stres, kelayakan modal menghasilkan keluaran | `test_ops_tools.py`, `test_engine_v2.py` |
 | AC-15 | `python -m pytest` hijau | seluruh `tests/` |
 
@@ -234,7 +234,7 @@ scratchpad dipangkas sebelum diteruskan · SC-8 aktivasi live dua langkah dan ti
 | Order live, data Indodax asli, `check-ai` ke provider (kunci/jaringan pengguna) | **Belum pernah diuji** dari lingkungan pengembangan |
 | Strategi menghasilkan ekspektasi positif | **Belum terbukti**. Pada data acak, simulasi menghasilkan ekspektasi negatif setelah biaya (tidak mengarang edge). |
 | Parlemen menambah nilai dibanding aturan tetap | **Belum terbukti**; dibuktikan hanya oleh bot bayangan A/B ke depan |
-| Akurasi forecast/rencana awal parlemen atau scanner AI | **Belum terbukti**; forecast opsional adalah hipotesis untuk dievaluasi dengan R, bukan jaminan arah. Diuji dengan klien tiruan; belum ada sampel paper/provider nyata. |
+| Akurasi forecast/rencana awal parlemen atau scanner AI | **Belum terbukti**; forecast opsional adalah hipotesis untuk dievaluasi dengan R dan horizon, bukan jaminan arah. Evaluasi hanya memakai harga keluar (bukan high/low intra-trade). Diuji dengan klien tiruan; belum ada sampel paper/provider nyata. |
 | Pengambilan candle berhalaman `since`/`until` | **Pihak ketiga**: memakai perilaku adapter CCXT yang terpasang; uji memakai bursa tiruan. Respons dan cakupan historis Indodax asli belum diverifikasi. |
 | Diagnosa saldo privat V1 | **Pihak ketiga**: memakai CCXT `fetch_balance`; cakupan izin dan respons akun Indodax asli belum diverifikasi. Diagnosa tidak membuat order. |
 | Ticker/candle di mode paper | Adaptor pasar memakai permintaan publik tanpa kunci privat; kesehatan koneksi dan ketersediaan data Indodax asli perlu diuji terpisah dari autentikasi akun. |

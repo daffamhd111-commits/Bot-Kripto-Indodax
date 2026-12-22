@@ -90,7 +90,7 @@ def report(cfg: dict) -> dict:
     out["pemindai_terakhir"] = store.get("scan_summary")
     out["cakupan_data_terakhir"] = store.get("data_scan_summary")
     out["veto"] = parliament_audit.veto_report(store)
-    out["forecast"] = parliament_audit.forecast_report(store)
+    out["forecast"] = parliament_audit.forecast_report(store, min_sample=min_sample)
     out["catatan"] = ["Hasil A/B memakai buku virtual (ukuran disederhanakan): pembanding relatif, bukan prediksi saldo.",
                       "Tidak ada jaminan untung. Parlemen baru boleh memimpin live bila 'keputusan_live.approved' true."]
     return out

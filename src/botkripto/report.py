@@ -10,7 +10,7 @@ def weekly_report(shadow, store=None, min_trades: int = 30) -> dict:
     sb = shadow.b.summary()
     decision = shadow.parliament_approved_for_live(min_trades=min_trades)
     veto = parliament_audit.veto_report(store) if store is not None else {}
-    forecast = parliament_audit.forecast_report(store) if store is not None else {}
+    forecast = parliament_audit.forecast_report(store, min_sample=min_trades) if store is not None else {}
     return {
         "bot_a_aturan_tetap": sa,
         "bot_b_parlemen": sb,

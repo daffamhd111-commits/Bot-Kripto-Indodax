@@ -202,19 +202,31 @@ def parse_recommendation(text: str, allowed_pairs: list[str], maximum: int) -> C
         return CandidateRecommendation(reason="keluaran panel kandidat tidak lolos validasi")
 
 
+def _first_present(item: dict, *keys):
+    for key in keys:
+        value = item.get(key)
+        if value is not None:
+            return value
+    return None
+
+
 def _parse_ai_forecast(item) -> dict | None:
     """Validasi satu forecast opsional dari AI. None bila tidak lengkap/tidak valid (tidak memveto usulan)."""
     if not isinstance(item, dict):
         return None
     try:
-        arah = str(item.get("arah") or item.get("forecast_arah") or "").strip().upper()
+        arah = str(_first_present(item, "arah", "forecast_arah") or "").strip().upper()
         if arah not in ("NAIK", "TURUN", "SAMPING"):
             return None
-        horizon = item.get("horizon_jam", item.get("forecast_horizon_jam"))
-        if horizon is None and item.get("horizon_hari") is not None:
-            horizon = float(item["horizon_hari"]) * 24.0
-        target = item.get("target_harga", item.get("forecast_target_harga"))
-        invalid = item.get("invalidasi_harga", item.get("forecast_invalidasi_harga"))
+        horizon = _first_present(item, "horizon_jam", "forecast_horizon_jam")
+        if horizon is None:
+            horizon_days = _first_present(item, "horizon_hari")
+            if horizon_days is not None and not isinstance(horizon_days, bool):
+                horizon = float(horizon_days) * 24.0
+        target = _first_present(item, "target_harga", "forecast_target_harga")
+        invalid = _first_present(item, "invalidasi_harga", "forecast_invalidasi_harga")
+        if horizon is None or target is None or invalid is None:
+            return None
         if isinstance(horizon, bool) or isinstance(target, bool) or isinstance(invalid, bool):
             return None
         horizon_f, target_f, invalid_f = float(horizon), float(target), float(invalid)
@@ -222,7 +234,7 @@ def _parse_ai_forecast(item) -> dict | None:
             return None
         if not (1 <= horizon_f <= 168) or target_f <= 0 or invalid_f <= 0:
             return None
-        keyakinan = item.get("keyakinan", item.get("confidence"))
+        keyakinan = _first_present(item, "keyakinan", "confidence")
         confidence = None
         if keyakinan is not None and not isinstance(keyakinan, bool):
             confidence = float(keyakinan)
@@ -233,8 +245,9 @@ def _parse_ai_forecast(item) -> dict | None:
             "horizon_jam": round(horizon_f, 2),
             "target_harga": target_f,
             "invalidasi_harga": invalid_f,
-            "alasan": security.sanitize_text(str(item.get("alasan") or item.get("forecast_alasan") or ""), 200),
+            "alasan": security.sanitize_text(str(_first_present(item, "alasan", "forecast_alasan") or ""), 200),
             "keyakinan": confidence,
+            "sumber": "scanner_ai",
         }
     except (TypeError, ValueError):
         return None
@@ -253,6 +266,8 @@ def _merge_forecasts(items: list[tuple[dict, float]], price: float) -> dict | No
                 continue
             if parsed["arah"] == "TURUN" and not (target < price and invalid > price):
                 continue
+            if parsed["arah"] == "SAMPING" and not (invalid < price < target):
+                continue
         valid.append((parsed, confidence))
     if not valid:
         return None
@@ -260,15 +275,27 @@ def _merge_forecasts(items: list[tuple[dict, float]], price: float) -> dict | No
     for parsed, _ in valid:
         counts[parsed["arah"]] = counts.get(parsed["arah"], 0) + 1
     arah = sorted(counts, key=lambda key: (-counts[key], key))[0]
-    reasons = [p["alasan"].strip() for p, _ in valid if p.get("alasan", "").strip()]
+    # Level hanya diambil dari provider yang sepakat dengan arah mayoritas agar median
+    # tidak mencampur target NAIK dan target TURUN.
+    chosen = [(p, c) for p, c in valid if p["arah"] == arah]
+    reasons = [p["alasan"].strip() for p, _ in chosen if p.get("alasan", "").strip()]
+    confidences: list[float] = []
+    for parsed, conf in chosen:
+        value = parsed.get("keyakinan")
+        candidate_conf = value if value is not None else conf
+        try:
+            number = float(candidate_conf)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and 0 <= number <= 1:
+            confidences.append(number)
     return {
         "arah": arah,
-        "horizon_jam": round(max(1.0, min(168.0, float(statistics.median(p["horizon_jam"] for p, _ in valid))))),
-        "target_harga": round(float(statistics.median(p["target_harga"] for p, _ in valid)), 4),
-        "invalidasi_harga": round(float(statistics.median(p["invalidasi_harga"] for p, _ in valid)), 4),
+        "horizon_jam": round(max(1.0, min(168.0, float(statistics.median(p["horizon_jam"] for p, _ in chosen))))),
+        "target_harga": round(float(statistics.median(p["target_harga"] for p, _ in chosen)), 4),
+        "invalidasi_harga": round(float(statistics.median(p["invalidasi_harga"] for p, _ in chosen)), 4),
         "alasan": (" | ".join(dict.fromkeys(reasons)) or "gabungan forecast usulan AI")[:300],
-        "keyakinan": round(min(float(p.get("keyakinan") if p.get("keyakinan") is not None else c)
-                               for p, c in valid), 3),
+        "keyakinan": round(min(confidences), 3) if confidences else 0.0,
         "sumber": "scanner_ai",
     }
 
