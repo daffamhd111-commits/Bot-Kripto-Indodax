@@ -74,7 +74,10 @@ sebelum memilih vote, lalu memakai forecast itu sebagai variabel keputusan untuk
 4. Target, stop, dan ukuran resmi order tetap dihitung dan dikunci Python; forecast tidak mengubah order resmi.
 5. Forecast yang hilang, rusak, tidak konsisten dengan harga, atau tidak koheren dengan vote membuat suara TIDAK SAH
    (gagal-tertutup, dihitung HOLD). Di Babak 2, APPROVE hanya sah bila forecast Babak 1 Anda mendukung BUY (NAIK
-   dan target menutup biaya putaran)."""
+   dan target menutup biaya putaran).
+6. Disiplin saat pasar Fear/bearish: bedakan rezim struktural 'turun' (diam di Rupiah / HOLD) dari sentimen Fear ekstrem
+   pada pair yang tidak 'turun' (mis. sideways/mean-reversion). Jangan memaksa BUY di tren turun, dan jangan memveto
+   otomatis hanya karena Fear & Greed rendah bila invalidasi ketat, volume nyata, dan target menutup biaya."""
 
 PARLIAMENT_RULES = """\
 Kamu adalah anggota sidang Parlemen AI untuk bot kripto spot Indodax dengan batas rugi sangat kecil.
@@ -1380,11 +1383,12 @@ class CryptoParliament:
                 continue
             fid = entry["faction_id"]
             forecast = entry["probability"]
-            # Skor Brier: (forecast - outcome)^2
+            # Skor Brier: (forecast - outcome)^2; baseline koin (p=0.5) = 0.25.
+            # Bobot turun bila lebih buruk dari baseline (brier > 0.25), naik/pulih bila lebih baik (brier < 0.25),
+            # selalu terkunci pada [faction_min_weight, 1.0] agar tidak pernah melonggarkan risiko.
             brier = (forecast - outcome) ** 2
-            # Bobot turun sebanding dengan error Brier
             old_w = self.faction_weights.get(fid, 1.0)
-            new_w = max(self.faction_min_weight, old_w * (1.0 - alpha * brier))
+            new_w = max(self.faction_min_weight, min(1.0, old_w * (1.0 + alpha * (0.25 - brier))))
             self.faction_weights[fid] = round(new_w, 3)
         # Hapus entri yang sudah dievaluasi untuk pasangan ini
         self._prediction_log = [e for e in self._prediction_log if e["pair"] != pair]

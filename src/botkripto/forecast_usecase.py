@@ -194,7 +194,9 @@ def run_rule(df: pd.DataFrame, mode: str = "meanrev", horizon: int = HORIZON,
     base = {arah: base_rate(close, horizon, arah, lookback) for arah in ("NAIK", "TURUN")}
     rows: list[dict] = []
     n_samping = 0
-    for i in range(lookback, len(close) - 1):
+    # Hindari bias right-censoring: hanya evaluasi bar yang masih memiliki `horizon` candle penuh ke depan
+    # sehingga konsisten dengan jendela `base_rate()`.
+    for i in range(lookback, len(close) - horizon):
         forecast = _forecast_at(close, atr, i, mode, target_pct, stop_pct, band, lookback)
         if forecast is None:
             continue

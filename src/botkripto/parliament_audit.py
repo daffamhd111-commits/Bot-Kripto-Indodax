@@ -52,6 +52,9 @@ def evaluate_forecast(forecast: dict | None, entry: float, exit_price: float,
     if invalid is not None and invalid <= 0:
         invalid = None
     horizon = _finite(_pick_value(forecast, "horizon_jam", "forecast_horizon_jam"))
+    keyakinan = _finite(_pick_value(forecast, "keyakinan", "confidence", "forecast_keyakinan"))
+    if keyakinan is not None and not 0.0 <= keyakinan <= 1.0:
+        keyakinan = None
     source = _pick_value(forecast, "sumber", "forecast_sumber") or "tidak_diketahui"
     source_text = str(source).strip()[:40] or "tidak_diketahui"
     ret_pct = (exit_f / entry_f - 1.0) * 100.0
@@ -81,6 +84,7 @@ def evaluate_forecast(forecast: dict | None, entry: float, exit_price: float,
         "forecast_arah": arah,
         "forecast_sumber": source_text,
         "forecast_horizon_jam": horizon,
+        "forecast_keyakinan": round(keyakinan, 4) if keyakinan is not None else None,
         "forecast_target_harga": target,
         "forecast_invalidasi_harga": invalid,
         "forecast_arah_benar": correct,
@@ -233,6 +237,20 @@ def forecast_report(store, min_sample: int = 30) -> dict:
     invalid_hits = [r for r in invalid_rows if r.get("forecast_invalidasi_tercapai")]
     horizon_rows = [r for r in rows if r.get("forecast_horizon_terpenuhi") is not None]
     horizon_ok = [r for r in horizon_rows if r.get("forecast_horizon_terpenuhi")]
+    brier_pairs: list[tuple[float, float]] = []
+    for row in rows:
+        prob = _finite(_pick_value(row, "forecast_keyakinan", "keyakinan", "confidence"))
+        if prob is None and isinstance(row.get("forecast"), dict):
+            prob = _finite(_pick_value(row["forecast"], "keyakinan", "confidence", "forecast_keyakinan"))
+        if prob is not None and 0.0 <= prob <= 1.0:
+            brier_pairs.append((prob, 1.0 if row.get("forecast_correct") else 0.0))
+    brier_score = (round(sum((p - y) ** 2 for p, y in brier_pairs) / len(brier_pairs), 4)
+                   if brier_pairs else None)
+    brier_skill = round(1.0 - brier_score / 0.25, 4) if brier_score is not None else None
+    avg_confidence = (round(sum(p for p, _ in brier_pairs) / len(brier_pairs), 4)
+                      if brier_pairs else None)
+    overconfidence_gap = (round(avg_confidence - (sum(y for _, y in brier_pairs) / len(brier_pairs)), 4)
+                          if avg_confidence is not None and brier_pairs else None)
     try:
         limit = max(1, int(cast(Any, min_sample)))
     except (TypeError, ValueError):
@@ -252,6 +270,11 @@ def forecast_report(store, min_sample: int = 30) -> dict:
                                     if invalid_rows else None),
         "horizon_dinilai": len(horizon_rows),
         "horizon_dipatuhi_pct": round(100 * len(horizon_ok) / len(horizon_rows), 1) if horizon_rows else None,
+        "brier_dinilai": len(brier_pairs),
+        "brier_score": brier_score,
+        "brier_skill": brier_skill,
+        "avg_confidence": avg_confidence,
+        "overconfidence_gap": overconfidence_gap,
         "per_arah": {name: _bucket_metrics(items) for name, items in per_arah.items()},
         "per_sumber": {name: _bucket_metrics(items) for name, items in per_sumber.items()},
         "sumber": {name: len(items) for name, items in sources.items()},

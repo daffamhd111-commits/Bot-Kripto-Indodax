@@ -326,4 +326,60 @@ def test_build_lessons_includes_losing_trade_reviews():
     assert any("Ulasan ETH/IDR rugi" in line and "breakout lemah" in line for line in lessons)
 
 
+def test_faction_weight_recovers_on_good_brier_and_penalizes_bad_brier():
+    parl = pe.CryptoParliament(
+        {"factions": [{"id": "makro", "chain": ["gemini"]}], "faction_calibration_alpha": 0.2,
+         "faction_min_weight": 0.2, "faction_weights": {"makro": 0.6}},
+        {},
+        {"mode": "paper"},
+    )
+    # Prediksi bagus (p=0.9, outcome=1 -> brier=0.01 < 0.25): bobot harus naik/pulih, tetap <= 1.0
+    parl._prediction_log = [{"faction_id": "makro", "pair": "BTC/IDR", "entry": 1.0,
+                             "stop": 0.9, "target": 1.2, "probability": 0.9, "ts": 1.0}]
+    parl.update_faction_weights_from_outcome("BTC/IDR", True)
+    assert parl.faction_weights["makro"] > 0.6
+    assert parl.faction_weights["makro"] <= 1.0
+
+    # Prediksi buruk (p=0.9, outcome=0 -> brier=0.81 > 0.25): bobot harus turun
+    before = parl.faction_weights["makro"]
+    parl._prediction_log = [{"faction_id": "makro", "pair": "ETH/IDR", "entry": 1.0,
+                             "stop": 0.9, "target": 1.2, "probability": 0.9, "ts": 2.0}]
+    parl.update_faction_weights_from_outcome("ETH/IDR", False)
+    assert parl.faction_weights["makro"] < before
+    assert parl.faction_weights["makro"] >= 0.2
+
+
+def test_forecast_report_computes_brier_skill_and_overconfidence():
+    from botkripto import parliament_audit
+    from botkripto.store import Store
+
+    store = Store()
+    store.log("BTC/IDR", "trade_review", {
+        "forecast_correct": True, "forecast_arah": "NAIK", "forecast_sumber": "parlemen",
+        "forecast_keyakinan": 0.8, "r_multiple": 1.5,
+    })
+    store.log("ETH/IDR", "veto_outcome", {
+        "forecast_correct": False, "forecast_arah": "NAIK", "forecast_sumber": "parlemen",
+        "forecast_keyakinan": 0.6, "r_multiple": -1.0,
+    })
+    rep = parliament_audit.forecast_report(store, min_sample=2)
+    # brier = ((0.8-1)^2 + (0.6-0)^2)/2 = (0.04 + 0.36)/2 = 0.20
+    assert rep["brier_dinilai"] == 2
+    assert rep["brier_score"] == pytest.approx(0.20, abs=1e-4)
+    assert rep["brier_skill"] == pytest.approx(0.20, abs=1e-4)  # 1 - 0.20/0.25
+    assert rep["avg_confidence"] == pytest.approx(0.70, abs=1e-4)
+    assert rep["overconfidence_gap"] == pytest.approx(0.20, abs=1e-4)  # 0.70 - 0.50
+
+
+def test_forecast_usecase_excludes_right_censored_tail_bars():
+    from botkripto import forecast_usecase as fu
+
+    df = _make_df(n=80, start_price=1000.0, step=5.0, freq="1h")
+    res = fu.run_rule(df, mode="momentum", horizon=10, target_pct=5.0, stop_pct=2.0,
+                      band=0.5, lookback=10, atr_n=5)
+    # Maksimal bar yang dievaluasi = len(df) - horizon - lookback = 80 - 10 - 10 = 60
+    assert res["n_dir"] + res["n_samping"] == 60
+
+
+
 
